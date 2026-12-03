@@ -99,6 +99,8 @@ type Model struct {
 
 	notice    NoticeMsg // the footer message, empty when none
 	noticeSeq int
+
+	navState
 }
 
 // New builds the model for cfg.
@@ -250,6 +252,11 @@ func (m *Model) update(msg tea.Msg) tea.Cmd {
 		return m.showNotice(msg)
 	case noticeClearMsg:
 		m.clearNotice(msg.seq)
+	case RefreshMsg:
+		if msg.Notice != "" {
+			return tea.Batch(m.showNotice(NoticeMsg{Text: msg.Notice, Err: true}), m.loadChanges())
+		}
+		return m.loadChanges()
 	case pollMsg:
 		var cmd tea.Cmd
 		if m.curKey != nil && m.diffAns == m.diffSeq {

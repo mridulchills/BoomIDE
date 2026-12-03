@@ -14,6 +14,7 @@ import (
 	"px0/internal/tui/engine"
 	"px0/internal/tui/handoff"
 	"px0/internal/tui/herdr"
+	"px0/internal/tui/nav"
 	"px0/internal/ui"
 )
 
@@ -36,11 +37,13 @@ func runTUI(args []string) {
 	if err != nil {
 		fatal(err)
 	}
+	client := engine.NewHTTP(baseURL, nil)
 	cfg := app.Config{
-		Engine: engine.NewHTTP(baseURL, nil),
+		Engine: client,
 		Sink:   herdr.NewSink(herdr.NewCLI(herdr.ExecRunner(herdrBin(os.Getenv)), herdr.UnixSocket(os.Getenv("HERDR_SOCKET_PATH"))), origin),
 	}
 	handoff.Install(&cfg)
+	nav.Install(&cfg, client) // file finder, workspace search, file viewer, editor hand-off
 	runErr := tui.Run(tui.Options{App: cfg})
 	stop()
 	if runErr != nil {
