@@ -94,6 +94,21 @@ func headerRow(text string, width int, cursor bool, th theme.Theme) string {
 	return theme.Paint(t+strings.Repeat(" ", max(pad, 0)), fg, bg, cursor)
 }
 
+// noteRow draws a row of note text across the whole pane: yellow for a posted
+// review comment, teal for a draft, on a dark wash so it reads apart from code.
+func noteRow(text string, kind engine.NoteKind, width int, cursor bool, th theme.Theme) string {
+	fg := th.Yellow
+	if kind == engine.NoteDraft {
+		fg = th.Teal
+	}
+	bg := th.Mantle
+	if cursor {
+		bg = th.CursorBg
+	}
+	t := ansi.Truncate(" "+text, width, "…")
+	return theme.Paint(t+strings.Repeat(" ", max(width-ansi.StringWidth(t), 0)), fg, bg, false)
+}
+
 func kindColors(k engine.RowKind, th theme.Theme) (bg, emph, sign color.Color, mark string) {
 	switch k {
 	case engine.Add:
@@ -135,6 +150,9 @@ func sideRow(r diffmodel.SideRow, lay Layout, width int, cursor, selected bool, 
 	if r.Header != "" {
 		return headerRow(r.Header, width, cursor, th)
 	}
+	if r.Note != "" {
+		return noteRow(r.Note, r.NoteKind, width, cursor, th)
+	}
 	left := cell(r.Left, lay.Gutter, lay.LeftW, cursor && side == selection.Old, selected && side == selection.Old, th)
 	right := cell(r.Right, lay.Gutter, lay.RightW, cursor && side == selection.New, selected && side == selection.New, th)
 	div := theme.Paint("│", th.Surface1, th.Base, false)
@@ -144,6 +162,9 @@ func sideRow(r diffmodel.SideRow, lay Layout, width int, cursor, selected bool, 
 func unifiedRow(r diffmodel.UnifiedRow, lay Layout, width int, cursor, selected bool, th theme.Theme) string {
 	if r.Header != "" {
 		return headerRow(r.Header, width, cursor, th)
+	}
+	if r.Note != "" {
+		return noteRow(r.Note, r.NoteKind, width, cursor, th)
 	}
 	bg, emph, sign, mark := kindColors(r.Kind, th)
 	textBg := bg

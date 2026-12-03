@@ -1221,3 +1221,29 @@ func BenchmarkViewLargeDiff(b *testing.B) {
 		_ = m.View()
 	}
 }
+
+func TestNoticeCanReload(t *testing.T) {
+	f := fixture()
+	h := newHarness(t, f, Config{})
+	h.start(100, 20)
+	hits := f.DiffHits
+
+	h.send(NoticeMsg{Text: "reload", Reload: true})
+	h.must("reload")
+	h.settle()
+	if f.DiffHits <= hits {
+		t.Error("Reload should re-read the open diff")
+	}
+
+	// Reload with no file open still refreshes the workspace description.
+	empty := engine.NewFake(engine.Meta{Name: "first", Git: true, Ready: true}, engine.Snapshot{Git: true}, nil)
+	h2 := newHarness(t, empty, Config{})
+	h2.start(100, 20)
+	empty2 := engine.NewFake(engine.Meta{Name: "second", Git: true, Ready: true}, engine.Snapshot{Git: true}, nil)
+	h2.m.cfg.Engine = empty2
+	h2.send(NoticeMsg{Reload: true})
+	h2.settle()
+	if h2.m.meta.Name != "second" {
+		t.Errorf("meta = %q, want it re-read", h2.m.meta.Name)
+	}
+}

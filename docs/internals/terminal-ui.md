@@ -49,16 +49,17 @@ Each package has a small surface and tests plus a benchmark (`make verify`).
 
 | Package | Responsibility |
 | :--- | :--- |
-| `internal/tui/engine` | The `Client` interface (`Meta`, `Changes`, `Diff`, `Subscribe`), the plain data it returns, the HTTP implementation, and `Fake` for tests. The only package that knows about HTTP. |
+| `internal/tui/engine` | The `Client` interface (`Meta`, `Changes`, `Diff`, `Subscribe`), the plain data it returns, the HTTP implementation, and `Fake` for tests. `Switch` is a `Client` whose engine can be swapped. `PRAPI` (`pr*.go`) is the separate pull request interface. The only package that knows about HTTP. |
 | `internal/tui/diffmodel` | Pure data: aligns a file's rows into side-by-side pairs and a unified list, with word-level spans for the intra-line highlight. |
 | `internal/tui/theme` | Catppuccin Mocha palette and the diff tints derived from it (line wash, stronger word emphasis, selection, hunk header). |
 | `internal/tui/keymap` | Central data-driven key table: contexts, actions, bindings, canonical key names (`cmd` is `super`), and help generation. |
 | `internal/tui/selection` | The `Selection` value (path, side, line range, text) and the `Sink` interface (`Send(selection, comment)`) with a no-op default. |
 | `internal/tui/diffview` | Draws a `diffmodel.Model` into exactly-sized rows for the viewport only, maps screen positions to rows/sides, and extracts a `Selection`. |
 | `internal/tui/filelist` | The same for the file panel: grouping, cursor movement, scrolling, hit testing. |
-| `internal/tui/app` | The Bubble Tea model: layout, input, live refresh, overlay panels, footer notices. |
+| `internal/tui/app` | The Bubble Tea model: layout, input, live refresh, overlay panels, footer notices (`NoticeMsg`). |
 | `internal/tui/herdr` | Everything that talks to herdr behind a small `Client` interface: the Cmd+E toggle, the `Sink` that types into the agent pane, the message format, the `CLI` implementation and a `Fake`. |
 | `internal/tui/handoff` | The `a` key: a comment prompt panel plus the action and binding that send the selection to the agent. Wired in with `handoff.Install(&cfg)`. |
+| `internal/tui/prreview` | GitHub pull request review: the `R` list, comment, approve / request changes, merge and fix-with-agent panels. Built only from the extension points below. |
 | `internal/tui` | `Run`: wires a client to the model and runs the program. |
 
 ## Behavior
@@ -196,6 +197,56 @@ script an interpreter such as `node` runs. If the agent has exited and the pane
 is back at a shell prompt, the footer says no coding agent is running there and
 nothing is sent, so the code never reaches a shell. The footer asks you to
 press Enter in the agent pane only after a send succeeds.
+
+## Pull request review
+
+`px0 tui <github-pr-url>` opens a pull request directly; `R` lists the
+repository's open pull requests (number, title, author, review state) and
+Enter opens one. Only GitHub is supported.
+
+How it fits together:
+
+- **One engine per pull request.** The opener (`tui_pr.go`) checks the pull
+  request out (from the local clone when it is the same repository, otherwise
+  the workbench's known clone) and serves it with the same in-process engine the
+  browser uses, so the diff is the merge-base diff px0 already computes.
+  `engine.Switch` swaps the app's client to it and back (`Leave`, or the first
+  row of the `R` list), and closes the old engine.
+- **`engine.PRAPI`** (`pr.go`, `pr_http.go`, `pr_fake.go`) is its own interface,
+  not part of `engine.Client`. It reuses px0's existing endpoints:
+  `/api/pr/meta`, `/api/meta` (forge block), `/api/pr/existing-comments`,
+  `/api/pr/comments`, `/api/pr/submit`, `/api/pr/merge-status`,
+  `/api/pr/merge`. Auth is the `gh` login (or `GITHUB_TOKEN`) the engine
+  already resolves. Without a token the pull request opens read-only and the
+  UI shows the exact step (`gh auth login`).
+- **Comments in the diff.** The one core hook is `engine.FileDiff.Notes`:
+  `diffmodel` inserts note rows after the line they belong to and `diffview`
+  draws them (yellow for posted comments, teal for drafts). `prreview` wraps
+  the client to add them.
+- **Drafts** are kept in the engine's draft store until `A` or `X` submits
+  them with the chosen verdict. The result, or the forge's error, shows in the
+  footer through `app.NoticeMsg`.
+- **Merge.** `M` shows mergeability and the suggested message, asks for `y`,
+  then merges. A pull request that cannot merge (conflicts, behind, blocked,
+  draft, closed, merged) is refused with the reason.
+- **Fix with agent.** `f` picks a comment and builds a `selection.Selection`
+  for its file and lines. It calls `SendToAgent(sel, comment) error` on the
+  host if the host has it (checked by type assertion, so `Host` is unchanged);
+  otherwise the footer says "agent integration not available".
+
+Keys: `R` list (any view), `c` comment on the selection (diff), `A` approve,
+`X` request changes, `M` merge, `f` fix with agent. They are registered through
+the keymap, so `?` lists them.
+
+One endpoint was added: `GET /api/tui/pr/list` (`tui_pr.go`, registered by one
+line in `server.go`). px0 has no endpoint that lists a repository's open pull
+requests with review state; the browser never needed one. It is a GraphQL query
+using the same token and the same `localPost`/Origin protections as other
+endpoints.
+
+Known limits: a range comment anchors on its last line; comment text wraps at
+100 columns; the AI merge-message endpoint is not used; there is no in-UI token
+paste (the missing-token step is shown instead).
 
 ## Testing
 

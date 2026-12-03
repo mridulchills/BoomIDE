@@ -80,6 +80,9 @@ px0 tui ~/workspace/project
 # (bind it to a key, see docs/internals/terminal-ui.md)
 px0 herdr toggle
 
+# Review a GitHub pull request in the terminal (uses your `gh auth login`)
+px0 tui https://github.com/owner/repo/pull/123
+
 # Remote or headless server mode
 px0 -host 0.0.0.0 -port 7777 ~/workspace
 
@@ -102,6 +105,12 @@ with color-coded side-by-side diffs inside the terminal, for example in a herdr
 pane. Press `?` for the keys; see [docs/internals/terminal-ui.md](docs/internals/terminal-ui.md).
 Inside herdr, `px0 herdr toggle` opens it beside a coding agent, and `a` types the
 selected code plus a comment into that agent's prompt.
+
+In `px0 tui`, `R` lists the repository's open GitHub pull requests (Enter opens
+one), or pass a pull request URL to open it directly. In a pull request:
+`c` comments on the selected lines, `A` approves, `X` requests changes, `M`
+merges after a confirmation, and `f` sends a review comment to the coding
+agent. Comments you write are drafts until you approve or request changes.
 
 With no target, px0 serves the [review workbench](docs/features/workbench.md)
 instead, which runs each directory or PR you open as its own px0 under
