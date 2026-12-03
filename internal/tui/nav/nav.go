@@ -81,6 +81,7 @@ type hub struct {
 	eng  engine.Client
 	keys *keymap.Map
 	ed   editor
+	root string // workspace root, looked up once
 
 	finder *finder
 	search *search
@@ -219,17 +220,18 @@ func (hb *hub) editCurrent(h app.Host) tea.Cmd {
 }
 
 // edit hands the terminal to the editor on path at line. When the editor
-// cannot run it returns a message for the footer instead of a command.
+// cannot run it returns a message for the footer instead of a command. The
+// workspace root does not change while the UI runs, so the engine is asked
+// for it only until it answers.
 func (hb *hub) edit(path string, line int) (tea.Cmd, string) {
-	root := ""
-	if hb.eng != nil {
+	if hb.root == "" && hb.eng != nil {
 		ctx, cancel := context.WithTimeout(hb.ctx, 2*time.Second)
 		if meta, err := hb.eng.Meta(ctx); err == nil {
-			root = meta.Root
+			hb.root = meta.Root
 		}
 		cancel()
 	}
-	return hb.ed.run(root, path, line)
+	return hb.ed.run(hb.root, path, line)
 }
 
 // withTimeout bounds one engine call.

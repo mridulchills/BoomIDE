@@ -45,18 +45,40 @@ type navState struct {
 	panelW, panelH int
 }
 
-// Location implements Locator.
+// Location implements Locator. The line is always one of the current file:
+// on a row that exists only in the old file (a deletion, or a hunk header
+// above one) it is the nearest current-file line after the cursor, or else
+// before it.
 func (m *Model) Location() (string, int, bool) {
 	if m.curKey == nil {
 		return "", 0, false
 	}
-	line := 1
-	if m.cur != nil && m.cur.model != nil && m.rows() > 0 {
-		if l, _ := m.lineAt(m.dCursor); l > 0 {
-			line = l
+	if n := m.rows(); n > 0 {
+		for i := m.dCursor; i < n; i++ {
+			if l := m.newLineAt(i); l > 0 {
+				return m.curKey.Path, l, true
+			}
+		}
+		for i := min(m.dCursor, n) - 1; i >= 0; i-- {
+			if l := m.newLineAt(i); l > 0 {
+				return m.curKey.Path, l, true
+			}
 		}
 	}
-	return m.curKey.Path, line, true
+	return m.curKey.Path, 1, true
+}
+
+// newLineAt is the current-file line shown on row i, or 0 when the row has
+// none (a header or a line only in the old file).
+func (m *Model) newLineAt(i int) int {
+	mod := m.cur.model
+	if m.effUni {
+		return mod.Uni[i].NewLine
+	}
+	if r := mod.Side[i].Right; r.Present {
+		return r.Line
+	}
+	return 0
 }
 
 // PanelRect implements Geometry.

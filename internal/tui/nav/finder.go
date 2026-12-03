@@ -31,7 +31,8 @@ type findMsg struct {
 // finder is the Cmd+P panel: a query box over live fuzzy results. Every key
 // press starts a new engine call off the update loop and cancels the one
 // before it, so typing never waits on a search; an answer that arrives for an
-// older query is dropped.
+// older query is dropped. Enter while the current query's answer is on its way
+// opens the top of that answer when it lands, never a result of an older query.
 type finder struct {
 	hb *hub
 
@@ -42,10 +43,12 @@ type finder struct {
 	err       string
 	focusList bool
 
-	seq    int
-	cancel context.CancelFunc
-	listH  int // result rows drawn last
-	asked  bool
+	seq          int
+	answered     int // seq of the last answer applied
+	openOnAnswer bool
+	cancel       context.CancelFunc
+	listH        int // result rows drawn last
+	asked        bool
 }
 
 func newFinder(hb *hub) *finder { return &finder{hb: hb, listH: finderRows} }
@@ -57,7 +60,7 @@ func (*finder) ID() string { return finderID }
 func (f *finder) reset() tea.Cmd {
 	f.q.Set("")
 	f.list.reset()
-	f.res, f.indexing, f.err, f.focusList, f.asked = nil, false, "", false, false
+	f.res, f.indexing, f.err, f.focusList, f.asked, f.openOnAnswer = nil, false, "", false, false, false
 	return f.query()
 }
 
@@ -83,14 +86,19 @@ func (f *finder) Update(msg tea.Msg, h app.Host) tea.Cmd {
 		if msg.seq != f.seq {
 			return nil // an answer to an older query
 		}
-		f.asked = true
+		f.asked, f.answered = true, msg.seq
 		if msg.err != nil {
-			f.err = msg.err.Error()
+			f.err, f.res, f.openOnAnswer = msg.err.Error(), nil, false
+			f.list.reset()
 			return nil
 		}
 		f.err, f.res, f.indexing = "", msg.resp.Results, msg.resp.Indexing
 		f.list.clamp(len(f.res), nil)
 		f.list.ensure(f.listH, len(f.res))
+		if f.openOnAnswer {
+			f.openOnAnswer = false
+			return f.accept(f.list.cur, h)
+		}
 	case tea.PasteMsg:
 		if f.q.paste(msg.Content) {
 			f.list.reset()
@@ -132,6 +140,10 @@ func (f *finder) key(k tea.KeyPressMsg, h app.Host) tea.Cmd {
 	case PickClose:
 		h.ClosePanel()
 	case PickAccept:
+		if f.pending() {
+			f.openOnAnswer = true
+			return nil
+		}
 		return f.accept(f.list.cur, h)
 	case PickNext:
 		f.list.move(1, n, nil)
@@ -153,6 +165,9 @@ func (f *finder) key(k tea.KeyPressMsg, h app.Host) tea.Cmd {
 	f.list.ensure(f.listH, n)
 	return nil
 }
+
+// pending reports whether the answer for the current query has not landed.
+func (f *finder) pending() bool { return f.answered != f.seq }
 
 // accept opens result i in the viewer.
 func (f *finder) accept(i int, h app.Host) tea.Cmd {
@@ -188,6 +203,9 @@ func (f *finder) resultRow(m tea.Mouse, h app.Host) int {
 }
 
 func (f *finder) click(m tea.Mouse, h app.Host) tea.Cmd {
+	if f.pending() {
+		return nil
+	}
 	if i := f.resultRow(m, h); i >= 0 {
 		f.list.cur = i
 		return f.accept(i, h)

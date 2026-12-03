@@ -42,7 +42,8 @@ func (r srow) header() bool { return r.hit < 0 }
 
 // search is the Cmd+Shift+F panel: a query box over workspace matches grouped
 // by file. Typing waits a moment, then searches off the update loop; a newer
-// query cancels the older call and its late answer is dropped.
+// query cancels the older call and its late answer is dropped. Enter while a
+// search is pending opens the first match of its answer when it lands.
 type search struct {
 	hb *hub
 
@@ -55,6 +56,7 @@ type search struct {
 	err              string // why the search failed or the query is invalid
 	invalid          bool   // the engine rejected the query itself
 	focusList        bool
+	openOnAnswer     bool
 	seq              int
 	cancel           context.CancelFunc
 	listH            int
@@ -84,7 +86,7 @@ func (s *search) clear() {
 	if s.cancel != nil {
 		s.cancel()
 	}
-	s.resp, s.rows, s.state, s.err, s.invalid = engine.SearchResponse{}, nil, searchIdle, "", false
+	s.resp, s.rows, s.state, s.err, s.invalid, s.openOnAnswer = engine.SearchResponse{}, nil, searchIdle, "", false, false
 	s.list.reset()
 }
 
@@ -133,6 +135,7 @@ func (s *search) Update(msg tea.Msg, h app.Host) tea.Cmd {
 		s.err, s.invalid = "", false
 		s.resp, s.rows = engine.SearchResponse{}, nil
 		if msg.err != nil {
+			s.openOnAnswer = false
 			var iq *engine.InvalidQueryError
 			s.invalid = errors.As(msg.err, &iq)
 			s.err = msg.err.Error()
@@ -152,6 +155,10 @@ func (s *search) Update(msg tea.Msg, h app.Host) tea.Cmd {
 		s.list.cur = 0
 		s.list.clamp(len(s.rows), s.selectable)
 		s.scrollToCursor()
+		if s.openOnAnswer {
+			s.openOnAnswer = false
+			return s.accept(s.list.cur, h)
+		}
 	case tea.PasteMsg:
 		if s.q.paste(msg.Content) {
 			return s.changed()
@@ -200,6 +207,10 @@ func (s *search) key(k tea.KeyPressMsg, h app.Host) tea.Cmd {
 		h.ClosePanel()
 		return nil
 	case PickAccept:
+		if s.state == searchPending {
+			s.openOnAnswer = true
+			return nil
+		}
 		return s.accept(s.list.cur, h)
 	case PickNext:
 		s.list.move(1, n, s.selectable)
@@ -263,7 +274,7 @@ func (s *search) accept(i int, h app.Host) tea.Cmd {
 
 func (s *search) click(m tea.Mouse, h app.Host) tea.Cmd {
 	g, ok := h.(app.Geometry)
-	if !ok {
+	if !ok || s.state == searchPending {
 		return nil
 	}
 	x0, y0, w, _ := g.PanelRect()
