@@ -26,8 +26,13 @@ type Host interface {
 	OpenPanel(id string)
 	// ClosePanel dismisses the open panel.
 	ClosePanel()
-	// SendSelection hands the current selection to the configured Sink.
+	// SendSelection hands the current selection to the configured Sink with
+	// no comment.
 	SendSelection() error
+	// SendToAgent hands sel and the reviewer's comment to the configured
+	// Sink. The selection is passed in so a panel can send what was selected
+	// when it opened, even if the diff has refreshed since.
+	SendToAgent(sel selection.Selection, comment string) error
 }
 
 // ActionFunc runs a named action. Bind it to keys with keymap.Binding.

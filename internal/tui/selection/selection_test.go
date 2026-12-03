@@ -23,7 +23,7 @@ func TestSelection(t *testing.T) {
 
 func TestNoop(t *testing.T) {
 	var s Sink = Noop{}
-	if err := s.Send(Selection{Path: "a", StartLine: 1, EndLine: 1}); err != nil {
+	if err := s.Send(Selection{Path: "a", StartLine: 1, EndLine: 1}, "note"); err != nil {
 		t.Errorf("Noop.Send = %v", err)
 	}
 }

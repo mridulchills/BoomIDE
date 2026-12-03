@@ -54,13 +54,14 @@ func (s Selection) Ref() string {
 }
 
 // Sink receives selections the reviewer sends onward, for example to a coding
-// agent. The terminal UI holds a Sink and never knows what is behind it.
+// agent. The comment is the reviewer's note about the selection and may be
+// empty. The terminal UI holds a Sink and never knows what is behind it.
 type Sink interface {
-	Send(Selection) error
+	Send(sel Selection, comment string) error
 }
 
 // Noop is the default Sink: it accepts and discards every selection.
 type Noop struct{}
 
 // Send implements Sink.
-func (Noop) Send(Selection) error { return nil }
+func (Noop) Send(Selection, string) error { return nil }

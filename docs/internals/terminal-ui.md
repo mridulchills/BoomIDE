@@ -53,10 +53,12 @@ Each package has a small surface and tests plus a benchmark (`make verify`).
 | `internal/tui/diffmodel` | Pure data: aligns a file's rows into side-by-side pairs and a unified list, with word-level spans for the intra-line highlight. |
 | `internal/tui/theme` | Catppuccin Mocha palette and the diff tints derived from it (line wash, stronger word emphasis, selection, hunk header). |
 | `internal/tui/keymap` | Central data-driven key table: contexts, actions, bindings, canonical key names (`cmd` is `super`), and help generation. |
-| `internal/tui/selection` | The `Selection` value (path, side, line range, text) and the `Sink` interface with a no-op default. |
+| `internal/tui/selection` | The `Selection` value (path, side, line range, text) and the `Sink` interface (`Send(selection, comment)`) with a no-op default. |
 | `internal/tui/diffview` | Draws a `diffmodel.Model` into exactly-sized rows for the viewport only, maps screen positions to rows/sides, and extracts a `Selection`. |
 | `internal/tui/filelist` | The same for the file panel: grouping, cursor movement, scrolling, hit testing. |
-| `internal/tui/app` | The Bubble Tea model: layout, input, live refresh, overlay panels. |
+| `internal/tui/app` | The Bubble Tea model: layout, input, live refresh, overlay panels, footer notices. |
+| `internal/tui/herdr` | Everything that talks to herdr behind a small `Client` interface: the Cmd+E toggle, the `Sink` that types into the agent pane, the message format, the `CLI` implementation and a `Fake`. |
+| `internal/tui/handoff` | The `a` key: a comment prompt panel plus the action and binding that send the selection to the agent. Wired in with `handoff.Install(&cfg)`. |
 | `internal/tui` | `Run`: wires a client to the model and runs the program. |
 
 ## Behavior
@@ -94,14 +96,81 @@ Later features add to the UI without editing core views:
   itself through `Host.ClosePanel`. The help overlay is itself a panel.
 - **Host.** What panels and actions may ask of the app: the current
   `Selection`, the open `Change`, the latest `Snapshot`, `OpenPanel`,
-  `ClosePanel`, `SendSelection`.
+  `ClosePanel`, `SendSelection`, `SendToAgent`.
 - **Selection and sink.** The selection is a plain value
   (`selection.Selection{Path, Side, StartLine, EndLine, Text}`) produced by a
-  mouse drag or by `V` on the keyboard. `selection.Sink` receives it through
-  `Host.SendSelection`; the default `selection.Noop` discards it, and a later
-  integration implements the interface to forward it to an agent.
+  mouse drag or by `V` on the keyboard. `selection.Sink.Send(sel, comment)`
+  receives it through `Host.SendToAgent(sel, comment)` (or
+  `Host.SendSelection()`, which sends the current selection with no comment);
+  the default `selection.Noop` discards it. `px0 tui` configures a
+  `herdr.Sink`.
+- **Notices.** A panel or action returns `app.Notify(text)` or
+  `app.NotifyError(text)` to show a message in the footer for a few seconds.
 - **Engine.** Everything the UI reads comes through `engine.Client`, so a
   different backend (or a fake) is a drop-in.
+
+## herdr integration
+
+`px0 herdr toggle` is the command behind Cmd+E. Bind it in herdr's
+`config.toml`:
+
+```toml
+[[keys.command]]
+key = "cmd+e"
+type = "shell"
+command = "px0 herdr toggle"
+```
+
+herdr gives a shell key command `HERDR_ACTIVE_PANE_ID`, `HERDR_ACTIVE_TAB_ID`,
+`HERDR_ACTIVE_PANE_CWD` and `HERDR_BIN_PATH`; the toggle reads them (and
+`HERDR_PANE_ID` when run by hand; `--pane` and `--cwd` override). It keeps no
+state: it finds px0 by looking for `px0 tui --herdr-origin <pane>` among the
+foreground processes of the active tab's panes.
+
+| Situation | What the toggle does |
+| :--- | :--- |
+| The tab has no px0 pane | Splits the active pane to the right at 50% (focused, in the pane's working directory) and starts `px0 tui --herdr-origin <active pane>` there. |
+| The tab has a px0 pane, focus is elsewhere | Focuses the px0 pane. |
+| Focus is in the px0 pane | Focuses the pane px0 was opened from (the origin). |
+
+When px0 exits (`q`) its shell exits and herdr closes the pane; herdr moves
+focus back to a neighbor. If px0 fails, the pane stays until Enter so the error
+can be read.
+
+The herdr commands used (all through `herdr.CLI`, which takes a `Runner` so
+tests never start herdr):
+
+| Purpose | Command |
+| :--- | :--- |
+| Find the tab's panes | `herdr pane list` |
+| Recognize px0 and read its origin | `herdr pane process-info --pane <id>` |
+| Open the split | `herdr pane split <active> --direction right --ratio 0.5 --focus [--cwd <dir>]` |
+| Start px0 | `herdr pane run <new> "exec sh -c '<px0> tui --herdr-origin <active>; ...'"` |
+| Move focus | `herdr pane neighbor --pane <from> --direction <dir>`, then `herdr pane focus --pane <from> --direction <dir>` |
+| Send to the agent | `herdr pane send-text <origin> <text>` |
+
+### Sending to the agent
+
+`a` needs a selection (drag, or `V` then `j`/`k`); without one the footer says
+how to select. Otherwise a one-line comment box opens; Enter sends, Esc
+cancels, and an empty comment sends the code alone. The origin pane receives
+one bracketed paste, so newlines stay newlines and the agent does not submit:
+you press Enter in the agent pane.
+
+````text
+internal/tui/app/app.go:120-124
+```
+the selected lines
+```
+the comment
+````
+
+Lines from the old (HEAD) side add `(old version)` after the range. The code
+and comment are stripped of control characters first, so repository content
+cannot inject escape sequences (including the paste end marker) into the agent's
+terminal, and the fence grows past any backticks in the code. A message over
+64 KB is refused. Outside herdr, or when the origin pane is gone, the footer
+says so and nothing is sent.
 
 ## Testing
 
