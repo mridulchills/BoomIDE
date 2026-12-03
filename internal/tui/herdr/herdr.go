@@ -35,9 +35,16 @@ type Client interface {
 	Run(pane, command string) error
 	// SendText types text into a pane without pressing Enter.
 	SendText(pane, text string) error
-	// Focus moves focus from the pane from to the pane to, which must be
-	// next to it.
+	// Focus moves focus from the pane from to the pane to. herdr moves focus
+	// only by direction, so it fails when to is not next to from.
 	Focus(from, to string) error
+	// Notify shows a herdr notification.
+	Notify(title, body string) error
+}
+
+// notNextTo is the error Focus returns when to is not next to from.
+func notNextTo(from, to string) error {
+	return fmt.Errorf("pane %s is not next to pane %s: herdr moves focus only between neighboring panes", to, from)
 }
 
 // Error is an error reported by herdr itself.

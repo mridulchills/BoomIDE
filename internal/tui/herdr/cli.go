@@ -27,6 +27,7 @@ type Runner func(args ...string) ([]byte, error)
 //	herdr pane send-text <pane> <text>
 //	herdr pane neighbor --pane <from> --direction <dir>
 //	herdr pane focus --pane <from> --direction <dir>
+//	herdr notification show <title> --body=<text>
 type CLI struct{ run Runner }
 
 // NewCLI returns a Client that runs commands through r.
@@ -173,7 +174,12 @@ func (c *CLI) Focus(from, to string) error {
 			return c.call(nil, "pane", "focus", "--pane", from, "--direction", dir)
 		}
 	}
-	return fmt.Errorf("pane %s is not next to pane %s", to, from)
+	return notNextTo(from, to)
+}
+
+// Notify implements Client.
+func (c *CLI) Notify(title, body string) error {
+	return c.call(nil, "notification", "show", title, "--body="+body)
 }
 
 var _ Client = (*CLI)(nil)

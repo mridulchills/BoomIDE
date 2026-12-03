@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -35,6 +36,7 @@ func herdrBin(getenv func(string) string) string {
 // pane herdr exposes to its key commands: HERDR_ACTIVE_PANE_ID,
 // HERDR_ACTIVE_TAB_ID and HERDR_ACTIVE_PANE_CWD, falling back to HERDR_PANE_ID
 // when run by hand in a pane. exe is the px0 binary to start in the new pane.
+// A failed toggle also shows its error as a herdr notification.
 func herdrCommand(args []string, getenv func(string) string, c herdr.Client, exe string, out io.Writer) error {
 	if len(args) == 0 || args[0] != "toggle" {
 		return fmt.Errorf("usage: px0 herdr toggle [--pane <id>] [--cwd <dir>]")
@@ -48,7 +50,7 @@ func herdrCommand(args []string, getenv func(string) string, c herdr.Client, exe
 	}
 	res, err := herdr.Toggle(c, herdr.Active{Pane: *pane, Tab: getenv("HERDR_ACTIVE_TAB_ID"), CWD: *cwd}, exe)
 	if err != nil {
-		return err
+		return errors.Join(err, c.Notify("px0", err.Error()))
 	}
 	fmt.Fprintf(out, "%s %s\n", res.Kind, res.Pane)
 	return nil

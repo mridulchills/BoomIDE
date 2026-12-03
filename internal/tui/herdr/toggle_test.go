@@ -30,17 +30,21 @@ func TestToggleOpensPx0BesideActivePane(t *testing.T) {
 	}
 }
 
-func TestToggleFocusesBetweenPx0AndOrigin(t *testing.T) {
-	panes := []Pane{{ID: "w1:p1", TabID: "w1:t1"}, {ID: "w1:p2", TabID: "w1:t1"}, {ID: "w1:p3", TabID: "w1:t1"}}
-	procs := map[string][]Process{"w1:p2": viewerProc("w1:p1")}
+// The tab is [w1:p3 | w1:p1 | w1:p2], with px0 in w1:p2 opened from w1:p1.
+var (
+	threePanes = []Pane{{ID: "w1:p1", TabID: "w1:t1"}, {ID: "w1:p2", TabID: "w1:t1"}, {ID: "w1:p3", TabID: "w1:t1"}}
+	threeProcs = map[string][]Process{"w1:p2": viewerProc("w1:p1")}
+	threeNext  = map[string][]string{"w1:p3": {"w1:p1"}, "w1:p1": {"w1:p3", "w1:p2"}, "w1:p2": {"w1:p1"}}
+)
 
-	f := &Fake{PaneList: panes, Procs: procs}
+func TestToggleFocusesBetweenPx0AndOrigin(t *testing.T) {
+	f := &Fake{PaneList: threePanes, Procs: threeProcs, Next: threeNext}
 	out, err := Toggle(f, Active{Pane: "w1:p1"}, "px0")
 	if err != nil || out != (Outcome{FocusedViewer, "w1:p2"}) || f.Focused != "w1:p2" {
 		t.Errorf("from the agent pane: %+v %v focused=%q", out, err, f.Focused)
 	}
 
-	f = &Fake{PaneList: panes, Procs: procs}
+	f = &Fake{PaneList: threePanes, Procs: threeProcs, Next: threeNext}
 	out, err = Toggle(f, Active{Pane: "w1:p2"}, "px0")
 	if err != nil || out != (Outcome{FocusedOrigin, "w1:p1"}) || f.Focused != "w1:p1" {
 		t.Errorf("from px0: %+v %v focused=%q", out, err, f.Focused)
@@ -48,11 +52,15 @@ func TestToggleFocusesBetweenPx0AndOrigin(t *testing.T) {
 	if got := f.Calls[len(f.Calls)-1]; got != "Focus w1:p2 w1:p1" {
 		t.Errorf("last call = %q", got)
 	}
+}
 
-	// From a third pane px0 still takes focus.
-	f = &Fake{PaneList: panes, Procs: procs}
-	if out, err = Toggle(f, Active{Pane: "w1:p3"}, "px0"); err != nil || out.Kind != FocusedViewer {
-		t.Errorf("from a third pane: %+v %v", out, err)
+// herdr moves focus only between neighbors, so Cmd+E in a pane that is not
+// next to px0 fails and leaves focus where it is.
+func TestToggleCannotFocusPx0FromAPaneThatIsNotItsNeighbor(t *testing.T) {
+	f := &Fake{PaneList: threePanes, Procs: threeProcs, Next: threeNext}
+	_, err := Toggle(f, Active{Pane: "w1:p3"}, "px0")
+	if err == nil || !strings.Contains(err.Error(), "pane w1:p2 is not next to pane w1:p3") || f.Focused != "" {
+		t.Errorf("err = %v, focused = %q", err, f.Focused)
 	}
 }
 

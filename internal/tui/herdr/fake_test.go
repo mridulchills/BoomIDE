@@ -28,8 +28,15 @@ func TestFake(t *testing.T) {
 	if err := f.Focus("w1:p1", "w1:p2"); err != nil || f.Focused != "w1:p2" {
 		t.Errorf("Focus: %v %q", err, f.Focused)
 	}
+	f.Next = map[string][]string{"w1:p1": {"w1:p2"}}
+	if err := f.Focus("w1:p2", "w1:p1"); err == nil || f.Focused != "w1:p2" {
+		t.Errorf("Focus between panes that are not neighbors: %v %q", err, f.Focused)
+	}
+	if err := f.Notify("px0", "body"); err != nil || f.Calls[len(f.Calls)-1] != "Notify px0 body" {
+		t.Errorf("Notify: %v %q", err, f.Calls)
+	}
 
-	f.Err = map[string]error{"Panes": boom, "Processes": boom, "Split": boom, "Run": boom, "SendText": boom, "Focus": boom}
+	f.Err = map[string]error{"Panes": boom, "Processes": boom, "Split": boom, "Run": boom, "SendText": boom, "Focus": boom, "Notify": boom}
 	if _, err := f.Panes(); err != boom {
 		t.Error("Panes should fail")
 	}
@@ -39,7 +46,7 @@ func TestFake(t *testing.T) {
 	if _, err := f.Split("p", ""); err != boom {
 		t.Error("Split should fail")
 	}
-	for name, err := range map[string]error{"Run": f.Run("p", ""), "SendText": f.SendText("p", ""), "Focus": f.Focus("p", "q")} {
+	for name, err := range map[string]error{"Run": f.Run("p", ""), "SendText": f.SendText("p", ""), "Focus": f.Focus("p", "q"), "Notify": f.Notify("t", "b")} {
 		if err != boom {
 			t.Errorf("%s should fail", name)
 		}

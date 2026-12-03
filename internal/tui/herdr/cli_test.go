@@ -52,6 +52,7 @@ func TestCLICommands(t *testing.T) {
 		"pane split w1:p1 --direction right --ratio 0.5 --focus":          splitJSON,
 		"pane run w1:p3 exec px0":                                         `{"result":{}}`,
 		"pane send-text w1:p1 hello":                                      ``,
+		"notification show px0 --body=-boom":                              `{"result":{}}`,
 	}}
 	c := NewCLI(s.run)
 
@@ -75,10 +76,14 @@ func TestCLICommands(t *testing.T) {
 	if err := c.SendText("w1:p1", "hello"); err != nil {
 		t.Error(err)
 	}
+	if err := c.Notify("px0", "-boom"); err != nil {
+		t.Error(err)
+	}
 	wantRan := []string{"pane list", "pane process-info --pane w1:p2",
 		"pane split w1:p1 --direction right --ratio 0.5 --focus --cwd /r",
 		"pane split w1:p1 --direction right --ratio 0.5 --focus",
-		"pane run w1:p3 exec px0", "pane send-text w1:p1 hello"}
+		"pane run w1:p3 exec px0", "pane send-text w1:p1 hello",
+		"notification show px0 --body=-boom"}
 	if strings.Join(s.ran, "|") != strings.Join(wantRan, "|") {
 		t.Errorf("ran %q\nwant %q", s.ran, wantRan)
 	}

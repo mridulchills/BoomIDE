@@ -2,6 +2,7 @@ package herdr
 
 import (
 	"fmt"
+	"slices"
 	"strconv"
 )
 
@@ -10,7 +11,8 @@ import (
 type Fake struct {
 	PaneList []Pane
 	Procs    map[string][]Process // by pane id
-	Err      map[string]error     // by method name: "Panes", "Processes", "Split", "Run", "SendText", "Focus"
+	Next     map[string][]string  // the panes next to each pane; when set, Focus fails between panes that are not neighbors, as herdr does
+	Err      map[string]error     // by method name: "Panes", "Processes", "Split", "Run", "SendText", "Focus", "Notify"
 	Calls    []string             // one line per call, "Method arg arg"
 	Focused  string               // the pane last passed as Focus's second argument
 	Texts    map[string][]string  // what SendText typed, by pane id
@@ -82,8 +84,17 @@ func (f *Fake) Focus(from, to string) error {
 	if err := f.fail("Focus"); err != nil {
 		return err
 	}
+	if f.Next != nil && !slices.Contains(f.Next[from], to) {
+		return notNextTo(from, to)
+	}
 	f.Focused = to
 	return nil
+}
+
+// Notify implements Client.
+func (f *Fake) Notify(title, body string) error {
+	f.record("Notify %s %s", title, body)
+	return f.fail("Notify")
 }
 
 var _ Client = (*Fake)(nil)

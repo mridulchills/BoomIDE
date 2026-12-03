@@ -34,9 +34,11 @@ type Outcome struct {
 }
 
 // Toggle is what Cmd+E does. If the active pane's tab already has a px0 pane,
-// it moves focus between that pane and the pane px0 was opened from. Otherwise
-// it splits the active pane to the right, half width, and starts px0 there in
-// the pane's working directory, remembering the active pane as its origin.
+// it moves focus between that pane and the pane px0 was opened from. herdr
+// moves focus only to a neighboring pane, so this fails when the two panes are
+// not next to each other. Otherwise it splits the active pane to the right,
+// half width, and starts px0 there in the pane's working directory,
+// remembering the active pane as its origin.
 // When px0 exits its shell exits and herdr closes the pane. px0 is the path of
 // the px0 binary to start.
 func Toggle(c Client, a Active, px0 string) (Outcome, error) {

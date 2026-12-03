@@ -130,8 +130,16 @@ foreground processes of the active tab's panes.
 | Situation | What the toggle does |
 | :--- | :--- |
 | The tab has no px0 pane | Splits the active pane to the right at 50% (focused, in the pane's working directory) and starts `px0 tui --herdr-origin <active pane>` there. |
-| The tab has a px0 pane, focus is elsewhere | Focuses the px0 pane. |
-| Focus is in the px0 pane | Focuses the pane px0 was opened from (the origin). |
+| The tab has a px0 pane, focus is in a pane next to it | Focuses the px0 pane. |
+| Focus is in the px0 pane | Focuses the pane px0 was opened from (the origin), if that pane is still next to px0. |
+
+herdr moves focus only by direction, so Cmd+E switches focus only between
+panes that are neighbors. px0 opens next to its origin, so the toggle works
+until the layout changes: for example, Cmd+E in a third pane that is not next
+to px0, or after the origin pane is split so that another pane sits between
+them. Then the toggle fails and leaves focus where it is. A key command's
+output is not shown, so the toggle shows every failure as a herdr
+notification.
 
 When px0 exits (`q`) its shell exits and herdr closes the pane; herdr moves
 focus back to a neighbor. If px0 fails, the pane stays until Enter so the error
@@ -147,6 +155,7 @@ tests never start herdr):
 | Open the split | `herdr pane split <active> --direction right --ratio 0.5 --focus [--cwd <dir>]` |
 | Start px0 | `herdr pane run <new> "exec sh -c '<px0> tui --herdr-origin <active>; ...'"` |
 | Move focus | `herdr pane neighbor --pane <from> --direction <dir>`, then `herdr pane focus --pane <from> --direction <dir>` |
+| Report a failed toggle | `herdr notification show px0 --body=<error>` |
 | Send to the agent | `herdr pane send-text <origin> <text>` |
 
 ### Sending to the agent
