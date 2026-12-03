@@ -110,6 +110,10 @@ jobs:
         with:
           node-version: '20'
 
+      - name: Setup Bun
+        if: steps.merge.outputs.state == 'clean'
+        uses: oven-sh/setup-bun@v2
+
       # Failures are recorded, not raised, so the last step can say which check
       # failed on the pull request.
       - name: Run checks
@@ -153,7 +157,4 @@ jobs:
           fi
 
           # Merge only the upstream commit that was checked.
-          if ! merge_out=$(gh pr merge "$PR" --merge --match-head-commit "$UP_SHA" 2>&1); then
-            echo "$merge_out"
-            gh pr comment "$PR" --body "Checks passed on \`${UPSTREAM_REPO}@${UP_SHA:0:7}\` but the automatic merge failed:"$'\n\n'"\`\`\`"$'\n'"${merge_out}"$'\n'"\`\`\`"$'\n\n'"Run: ${RUN_URL}"
-          fi
+          gh pr merge "$PR" --merge --match-head-commit "$UP_SHA"
