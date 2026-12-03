@@ -134,7 +134,8 @@ jobs:
               return 1
             fi
           }
-          run_check "make check" make check \
+          run_check "bundle web assets" node ./scripts/build-web.js \
+            && run_check "go build" go build -trimpath -o px0 . \
             && run_check "go test ./..." go test ./...
           echo "failed=$failed" >> "$GITHUB_OUTPUT"
           exit 0
