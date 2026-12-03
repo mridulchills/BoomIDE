@@ -5,29 +5,24 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strings"
 
 	tea "charm.land/bubbletea/v2"
 
 	"px0/internal/tui/app"
 )
 
-// defaultEditor runs when $EDITOR is not set.
-const defaultEditor = "nvim"
+// editorBin is the editor light edits run in: Neovim, in the same terminal.
+const editorBin = "nvim"
 
-// editor starts an external editor in the same terminal. px0 never edits
-// files itself; this is the whole of the hand-off.
+// editor starts Neovim in the same terminal. px0 never edits files itself;
+// this is the whole of the hand-off.
 type editor struct {
-	getenv   func(string) string
 	lookPath func(string) (string, error)
 	exec     func(*exec.Cmd, tea.ExecCallback) tea.Cmd
 }
 
 func newEditor(o Options) editor {
-	e := editor{getenv: o.Getenv, lookPath: o.LookPath, exec: o.Exec}
-	if e.getenv == nil {
-		e.getenv = os.Getenv
-	}
+	e := editor{lookPath: o.LookPath, exec: o.Exec}
 	if e.lookPath == nil {
 		e.lookPath = exec.LookPath
 	}
@@ -37,16 +32,12 @@ func newEditor(o Options) editor {
 	return e
 }
 
-// run returns the command that suspends the UI, runs $EDITOR on path at line
-// and asks the app to refresh when it exits. If the editor cannot run (not
+// run returns the command that suspends the UI, runs nvim on path at line
+// and asks the app to refresh when it exits. If nvim cannot run (not
 // installed, file gone) it returns a footer message instead.
 func (e editor) run(root, path string, line int) (tea.Cmd, string) {
-	parts := strings.Fields(e.getenv("EDITOR"))
-	if len(parts) == 0 {
-		parts = []string{defaultEditor}
-	}
-	if _, err := e.lookPath(parts[0]); err != nil {
-		return nil, fmt.Sprintf("editor %q not found: install it or set $EDITOR", parts[0])
+	if _, err := e.lookPath(editorBin); err != nil {
+		return nil, fmt.Sprintf("editor %q not found: install Neovim to edit files", editorBin)
 	}
 	abs := path
 	if !filepath.IsAbs(abs) && root != "" {
@@ -55,17 +46,13 @@ func (e editor) run(root, path string, line int) (tea.Cmd, string) {
 	if _, err := os.Stat(abs); err != nil {
 		return nil, fmt.Sprintf("%s is not on disk, nothing to edit", path)
 	}
-	args := parts[1:]
-	if line > 0 {
-		args = append(append([]string(nil), args...), fmt.Sprintf("+%d", line))
-	}
-	cmd := exec.Command(parts[0], append(args, abs)...)
+	cmd := exec.Command(editorBin, fmt.Sprintf("+%d", line), abs)
 	if root != "" {
 		cmd.Dir = root
 	}
 	return e.exec(cmd, func(err error) tea.Msg {
 		if err != nil {
-			return app.RefreshMsg{Notice: fmt.Sprintf("%s exited: %v", parts[0], err)}
+			return app.RefreshMsg{Notice: fmt.Sprintf("%s exited: %v", editorBin, err)}
 		}
 		return app.RefreshMsg{}
 	}), ""

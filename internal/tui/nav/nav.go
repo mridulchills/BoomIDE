@@ -23,7 +23,7 @@ const (
 	ActFinder keymap.Action = "nav.finder" // open the file finder
 	ActSearch keymap.Action = "nav.search" // open the workspace search
 	ActOpen   keymap.Action = "nav.open"   // view the current file
-	ActEdit   keymap.Action = "nav.edit"   // edit the current file in $EDITOR
+	ActEdit   keymap.Action = "nav.edit"   // edit the current file in Neovim
 
 	// Keys shared by the finder and the search panel.
 	PickClose  keymap.Action = "picker.close"
@@ -68,7 +68,6 @@ const (
 // Options replace the parts of the environment that tests cannot use for
 // real. The zero value is the real thing.
 type Options struct {
-	Getenv   func(string) string
 	LookPath func(string) (string, error)
 	// Exec hands the terminal to a command, as tea.ExecProcess does.
 	Exec func(*exec.Cmd, tea.ExecCallback) tea.Cmd
@@ -117,7 +116,7 @@ func registerKeys(m *keymap.Map) {
 		{Keys: []string{"cmd+p"}, Action: ActFinder, Context: keymap.Global, Help: "open a file by name"},
 		{Keys: []string{"cmd+shift+f"}, Action: ActSearch, Context: keymap.Global, Help: "search the workspace"},
 		{Keys: []string{"o"}, Action: ActOpen, Context: keymap.Global, Help: "view the current file"},
-		{Keys: []string{"e"}, Action: ActEdit, Context: keymap.Global, Help: "edit the current file in $EDITOR"},
+		{Keys: []string{"e"}, Action: ActEdit, Context: keymap.Global, Help: "edit the current file in Neovim"},
 
 		{Keys: []string{"esc"}, Action: PickClose, Context: CtxPicker, Help: "close"},
 		{Keys: []string{"enter"}, Action: PickAccept, Context: CtxPicker, Help: "open the selected result"},

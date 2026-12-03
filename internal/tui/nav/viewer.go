@@ -335,17 +335,43 @@ func (v *viewer) drag(m tea.Mouse, h app.Host) tea.Cmd {
 	return v.ensure()
 }
 
+// selRange is the selected span of 0-based lines: from the cursor toward the
+// anchor, as far as the lines are loaded, so the span and its text always
+// agree. ok is false when nothing is selected or the cursor's line is not
+// loaded.
+func (v *viewer) selRange() (lo, hi int, ok bool) {
+	if !v.selActive || v.path == "" || v.total == 0 {
+		return 0, 0, false
+	}
+	if _, ok := v.line(v.cur); !ok {
+		return 0, 0, false
+	}
+	lo, hi = v.cur, v.cur
+	for lo > v.anchor {
+		if _, ok := v.line(lo - 1); !ok {
+			break
+		}
+		lo--
+	}
+	for hi < v.anchor {
+		if _, ok := v.line(hi + 1); !ok {
+			break
+		}
+		hi++
+	}
+	return lo, hi, true
+}
+
 // Selection implements app.SelectionProvider: the selected lines of the file.
 func (v *viewer) Selection() selection.Selection {
-	if !v.selActive || v.path == "" || v.total == 0 {
+	lo, hi, ok := v.selRange()
+	if !ok {
 		return selection.Selection{}
 	}
-	lo, hi := min(v.anchor, v.cur), max(v.anchor, v.cur)
-	var lines []string
+	lines := make([]string, 0, hi-lo+1)
 	for i := lo; i <= hi; i++ {
-		if m, ok := v.line(i); ok {
-			lines = append(lines, codeview.Plain(m))
-		}
+		m, _ := v.line(i)
+		lines = append(lines, codeview.Plain(m))
 	}
 	return selection.Selection{Path: v.path, Side: selection.New, StartLine: lo + 1, EndLine: hi + 1, Text: strings.Join(lines, "\n")}
 }
@@ -358,10 +384,10 @@ func (v *viewer) View(width, height int, th theme.Theme) []string {
 	if msg := v.message(); msg != "" {
 		rows = append(rows, centered(msg, width, body, th)...)
 	} else {
-		lo, hi := min(v.anchor, v.cur), max(v.anchor, v.cur)
+		lo, hi, sel := v.selRange()
 		rows = append(rows, codeview.Render(codeview.Params{
 			Width: width, Height: body, Total: v.total, Scroll: v.top, Cursor: v.cur,
-			Sel: v.selActive, SelLo: lo, SelHi: hi, Line: v.line,
+			Sel: sel, SelLo: lo, SelHi: hi, Line: v.line,
 		}, th)...)
 	}
 	return append(rows, v.footer(width, th))
@@ -411,11 +437,11 @@ func (v *viewer) title(width int, th theme.Theme) string {
 func (v *viewer) footer(width int, th theme.Theme) string {
 	hints := " esc back · V select · e edit · ⌘P files · ⌘⇧F search"
 	right, fg := "", th.Mauve
+	sel := v.Selection()
 	switch {
 	case v.notice != "":
 		right, fg = v.notice+" ", th.Peach
-	case v.selActive:
-		sel := v.Selection()
+	case !sel.Empty():
 		right = fmt.Sprintf("%s (%d lines) ", sel.Ref(), sel.Lines())
 	case v.loaded && v.total > 0:
 		right, fg = fmt.Sprintf("Ln %d/%d ", v.cur+1, v.total), th.Subtext

@@ -106,10 +106,10 @@ Each package has a small surface and tests plus a benchmark (`make verify`).
     selection is a `selection.Selection`, and `Host.Selection` returns it while
     the viewer is open. `esc` clears the selection, then returns to where you
     came from (the finder or search with its results intact, or the diff).
-  - *Editor.* `e` suspends the UI and runs `$EDITOR` (default `nvim`) on the
+  - *Editor.* `e` suspends the UI and runs Neovim (`nvim`) on the
     current file at the current line (`+<line>`), through Bubble Tea's process
     exec. When the editor exits the UI resumes and re-reads the change list and
-    the open diff (and the viewer's file). A missing editor, or a file that is
+    the open diff (and the viewer's file). A missing `nvim`, or a file that is
     not on disk, is reported in the footer. px0 itself never writes files.
 - **Kitty keyboard protocol.** The view requests keyboard enhancements, so
   terminals that report them (Ghostty) deliver Cmd chords as `super+<key>`;

@@ -3,6 +3,7 @@ package nav
 import (
 	"context"
 	"fmt"
+	"strings"
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
@@ -101,6 +102,50 @@ func TestViewerSelectionIsASelection(t *testing.T) {
 	h.must("Ln ")
 	h.press("esc")
 	h.must("@@ -40")
+}
+
+// selOf is the selection of lines lo..hi of a sourceFile (lo > 1).
+func selOf(path string, lo, hi int) selection.Selection {
+	lines := make([]string, 0, hi-lo+1)
+	for i := lo; i <= hi; i++ {
+		lines = append(lines, fmt.Sprintf("line %d of the file", i))
+	}
+	return selection.Selection{Path: path, Side: selection.New, StartLine: lo, EndLine: hi, Text: strings.Join(lines, "\n")}
+}
+
+func TestViewerSelectionAcrossChunksHasEveryLine(t *testing.T) {
+	files := map[string][]string{"big.txt": sourceFile(3500), "src/main.go": sourceFile(10)}
+	h := newHarness(t, files)
+	h.start(140, 40)
+
+	// Across a chunk boundary with both chunks loaded: the whole range.
+	h.openViewer("big.txt", 990)
+	h.must("Ln 990/3500")
+	h.press("V", "pgdown", "pgdown", "pgdown")
+	if got, want := h.m.Selection(), selOf("big.txt", 990, 1101); got != want {
+		t.Fatalf("selection = %d-%d (%d text lines), want %d-%d", got.StartLine, got.EndLine,
+			strings.Count(got.Text, "\n")+1, want.StartLine, want.EndLine)
+	}
+	h.must("big.txt:990-1101 (112 lines)")
+
+	// Jumping to the end skips the chunk in between: the selection stops at
+	// the lines it has instead of claiming lines it never read.
+	h.openViewer("big.txt", 2)
+	h.must("Ln 2/3500")
+	h.press("V", "G")
+	h.waitFor("line 3500 of the file")
+	if got, want := h.m.Selection(), selOf("big.txt", 3001, 3500); got != want {
+		t.Fatalf("selection = %d-%d (%d text lines), want %d-%d", got.StartLine, got.EndLine,
+			strings.Count(got.Text, "\n")+1, want.StartLine, want.EndLine)
+	}
+	h.must("big.txt:3001-3500 (500 lines)")
+
+	// With the cursor's own lines gone there is no selection to report.
+	delete(h.viewer.chunks, 3)
+	if s := h.m.Selection(); !s.Empty() {
+		t.Errorf("selection without loaded lines = %+v", s)
+	}
+	h.must("Ln 3500/3500")
 }
 
 func TestViewerSendsItsSelectionThroughHost(t *testing.T) {
