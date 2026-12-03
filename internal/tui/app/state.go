@@ -96,10 +96,13 @@ func (m *Model) rows() int {
 	return m.cur.model.Rows(m.effUni)
 }
 
-// wantUnified is the mode that should be drawn: the reviewer's choice, forced
-// to unified when the pane is too narrow for two readable columns.
+// wantUnified is the mode that should be drawn: the reviewer's choice once
+// made, otherwise unified only when the pane is too narrow for two columns.
 func (m *Model) wantUnified() bool {
-	return m.unified || m.lay.diffW < diffview.MinSideBySide
+	if m.unified != nil {
+		return *m.unified
+	}
+	return m.lay.diffW < diffview.MinSideBySide
 }
 
 // syncMode switches the drawn mode if it should change, translating the

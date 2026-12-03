@@ -78,8 +78,8 @@ type Model struct {
 	curKey  *engine.Key // the file whose diff is wanted
 	cur     *loaded     // its diff, once loaded
 
-	unified bool // the reviewer's choice; narrow panes force unified regardless
-	effUni  bool // the mode currently drawn
+	unified *bool // the reviewer's choice from v; nil lets the pane width decide
+	effUni  bool  // the mode currently drawn
 	dScroll int
 	dCursor int
 	dSide   selection.Side

@@ -80,9 +80,6 @@ func (m *Model) header() string {
 func (m *Model) footer() string {
 	th := m.th
 	hints := " q quit · ? help · tab focus · v " + map[bool]string{true: "split view", false: "unified view"}[m.effUni]
-	if m.lay.diffW < diffview.MinSideBySide {
-		hints = " q quit · ? help · tab focus"
-	}
 	right := ""
 	switch {
 	case m.err != "":

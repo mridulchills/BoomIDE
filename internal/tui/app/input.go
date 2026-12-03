@@ -55,7 +55,8 @@ func (m *Model) run(a keymap.Action) tea.Cmd {
 			m.focus = keymap.Files
 		}
 	case keymap.ViewToggle:
-		m.unified = !m.unified
+		u := !m.effUni
+		m.unified = &u
 		m.syncMode()
 		m.clampAll()
 	case keymap.FileNext:

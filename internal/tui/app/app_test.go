@@ -323,25 +323,72 @@ func TestUnifiedToggleAndNarrowFallback(t *testing.T) {
 		t.Errorf("cursor line after toggling back = %d, want 3", got)
 	}
 
-	// A narrow window forces unified regardless, and the hint disappears.
-	h.send(tea.WindowSizeMsg{Width: 80, Height: 30})
-	if !h.m.effUni || h.m.unified {
-		t.Fatalf("narrow: effUni=%v unified=%v", h.m.effUni, h.m.unified)
-	}
+	// The reviewer's choice holds when the pane shrinks below the threshold.
+	h.send(tea.WindowSizeMsg{Width: 60, Height: 30})
 	if h.m.lay.diffW >= diffview.MinSideBySide {
 		t.Fatal("test window is not narrow")
 	}
-	h.mustNot("split view")
-	h.mustNot("unified view")
-	h.send(tea.WindowSizeMsg{Width: 160, Height: 30})
 	if h.m.effUni {
-		t.Fatal("widening should restore side by side")
+		t.Fatal("a narrow pane overrode the reviewer's side-by-side choice")
 	}
+	h.must("v unified view")
 	// Toggling when nothing is loaded is harmless.
 	e := newHarness(t, engine.NewFake(engine.Meta{Name: "e", Git: true, Ready: true}, engine.Snapshot{Git: true}, nil), Config{})
 	e.start(140, 30)
 	e.key("v")
 	e.send(tea.WindowSizeMsg{Width: 70, Height: 30})
+}
+
+func TestSideBySideDefaultAtPaneWidths(t *testing.T) {
+	// Half-pane widths keep two columns and offer v.
+	for _, w := range []int{84, 100, 125} {
+		h := newHarness(t, fixture(), Config{})
+		h.start(w, 24)
+		if h.m.effUni {
+			t.Fatalf("w=%d (diffW=%d) started unified", w, h.m.lay.diffW)
+		}
+		h.must("v unified view")
+		h.key("v")
+		if !h.m.effUni {
+			t.Fatalf("w=%d: v did not switch to unified", w)
+		}
+		h.must("v split view")
+	}
+}
+
+func TestNarrowPaneDefaultsUnifiedAndVOverrides(t *testing.T) {
+	h := newHarness(t, fixture(), Config{})
+	h.start(80, 24)
+	if h.m.lay.diffW >= diffview.MinSideBySide {
+		t.Fatal("test window is not narrow")
+	}
+	if !h.m.effUni {
+		t.Fatal("a too-narrow pane should start unified")
+	}
+	h.must("v split view")
+	// Widening with no choice made follows the width.
+	h.send(tea.WindowSizeMsg{Width: 140, Height: 24})
+	if h.m.effUni {
+		t.Fatal("widening should restore side by side")
+	}
+	h.send(tea.WindowSizeMsg{Width: 80, Height: 24})
+	if !h.m.effUni {
+		t.Fatal("narrowing again should return to unified")
+	}
+	// v forces side by side even in the narrow pane, and the choice holds.
+	h.key("v")
+	if h.m.effUni {
+		t.Fatal("v should override the narrow default")
+	}
+	h.must("v unified view")
+	h.send(tea.WindowSizeMsg{Width: 70, Height: 24})
+	if h.m.effUni {
+		t.Fatal("resizing dropped the reviewer's choice")
+	}
+	h.key("v")
+	if !h.m.effUni {
+		t.Fatal("v should switch back to unified")
+	}
 }
 
 func TestMouseFileClickAndWheel(t *testing.T) {
@@ -442,7 +489,8 @@ func TestMouseDragSelection(t *testing.T) {
 
 func TestMouseDragUnified(t *testing.T) {
 	h := newHarness(t, fixture(), Config{})
-	h.start(100, 24) // narrow: unified
+	h.start(100, 24)
+	h.key("v")
 	h.key("j")
 	if !h.m.effUni {
 		t.Fatal("expected unified")
@@ -725,7 +773,7 @@ func TestExtensionPoints(t *testing.T) {
 	}
 
 	h.key("v") // overridden: no toggle
-	if h.m.unified {
+	if h.m.effUni || h.m.unified != nil {
 		t.Fatal("override ignored")
 	}
 	h.key("w")

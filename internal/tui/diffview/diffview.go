@@ -17,8 +17,8 @@ import (
 )
 
 // MinSideBySide is the narrowest diff pane that still gives each column room
-// to read; narrower panes fall back to the unified view.
-const MinSideBySide = 90
+// to read; narrower panes default to the unified view.
+const MinSideBySide = 60
 
 // Params describes one frame.
 type Params struct {

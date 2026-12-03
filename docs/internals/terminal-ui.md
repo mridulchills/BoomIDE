@@ -63,8 +63,10 @@ Each package has a small surface and tests plus a benchmark (`make verify`).
 - **Diff.** Side by side with line numbers; green and red washes for added and
   removed lines and a brighter wash on the words that changed. Only the rows
   that fit the viewport are rendered, so a 100,000-row diff scrolls as fast as
-  a small one. When the diff pane is narrower than 90 columns the view falls
-  back to unified on its own; `v` toggles it otherwise.
+  a small one. The view starts side by side at any pane width where two
+  columns fit, and starts unified only when the diff pane is narrower than 60
+  columns. `v` always switches between side by side and unified, and that
+  choice holds across resizes.
 - **Mouse.** Click a file to open it, wheel to scroll the list or diff, drag
   over diff lines to select them (dragging past the edge scrolls). The column
   you start in decides old or new side.

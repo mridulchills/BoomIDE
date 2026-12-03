@@ -119,9 +119,12 @@ func TestStateGuards(t *testing.T) {
 	if cmd := m.open(m.cursor); cmd == nil {
 		t.Error("re-open should reload")
 	}
+	pick := func(u bool) {
+		m.unified = &u
+		m.syncMode()
+	}
 	// The side of the unified header row is the new side.
-	m.unified = true
-	m.syncMode()
+	pick(true)
 	m.dCursor = 0
 	if m.sideAtCursor() != 0 {
 		t.Error("unified header row side")
@@ -136,16 +139,14 @@ func TestStateGuards(t *testing.T) {
 	if line, old := m.lineAt(1); line != 5 || !old {
 		t.Errorf("lineAt(del only, unified) = %d,%v", line, old)
 	}
-	m.unified = false
-	m.syncMode()
+	pick(false)
 	if line, old := m.lineAt(1); line != 5 || !old {
 		t.Errorf("lineAt(del only, split) = %d,%v", line, old)
 	}
 	if got := m.rowOf(5, true); got != 1 {
 		t.Errorf("rowOf(old 5) = %d", got)
 	}
-	m.unified = true
-	m.syncMode()
+	pick(true)
 	if got := m.rowOf(5, true); got != 1 {
 		t.Errorf("rowOf(old 5, unified) = %d", got)
 	}
