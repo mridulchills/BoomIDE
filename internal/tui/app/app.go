@@ -97,7 +97,8 @@ type Model struct {
 	panel  Panel
 	stream <-chan engine.Update
 
-	notice    NoticeMsg // the footer message, empty when none
+	fv        *FileView // when set, the file list shows this instead of the working-tree changes
+	notice    notice    // the footer message, empty when none
 	noticeSeq int
 }
 
@@ -197,8 +198,15 @@ func waitSnapshot(ch <-chan engine.Update) tea.Cmd {
 func (m *Model) loadDiff(k engine.Key) tea.Cmd {
 	m.diffSeq++
 	seq := m.diffSeq
+	fv := m.fv
 	return func() tea.Msg {
-		fd, err := m.cfg.Engine.Diff(m.ctx, k.Path, k.Group)
+		var fd engine.FileDiff
+		var err error
+		if fv != nil {
+			fd, err = fv.Diff(m.ctx, k.Path)
+		} else {
+			fd, err = m.cfg.Engine.Diff(m.ctx, k.Path, k.Group)
+		}
 		return diffMsg{k, seq, fd, err}
 	}
 }
@@ -266,6 +274,8 @@ func (m *Model) update(msg tea.Msg) tea.Cmd {
 			return tea.Batch(cmd, m.tick())
 		}
 		return cmd
+	case Callback:
+		return msg(m)
 	case tea.MouseClickMsg:
 		return m.click(msg.Mouse())
 	case tea.MouseMotionMsg:

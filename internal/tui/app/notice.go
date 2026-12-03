@@ -35,8 +35,11 @@ func NotifyError(text string) tea.Cmd {
 
 // showNotice installs n and schedules its removal.
 func (m *Model) showNotice(n NoticeMsg) tea.Cmd {
-	m.notice = n
-	m.noticeSeq++
+	kind := NoticeInfo
+	if n.Err {
+		kind = NoticeError
+	}
+	m.Notify(kind, n.Text)
 	seq := m.noticeSeq
 	return tea.Tick(noticeTTL, func(time.Time) tea.Msg { return noticeClearMsg{seq} })
 }
@@ -44,6 +47,6 @@ func (m *Model) showNotice(n NoticeMsg) tea.Cmd {
 // clearNotice removes the notice numbered seq if it is still showing.
 func (m *Model) clearNotice(seq int) {
 	if seq == m.noticeSeq {
-		m.notice = NoticeMsg{}
+		m.notice = notice{}
 	}
 }

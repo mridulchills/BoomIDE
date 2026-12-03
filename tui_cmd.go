@@ -12,6 +12,7 @@ import (
 	"px0/internal/tui"
 	"px0/internal/tui/app"
 	"px0/internal/tui/engine"
+	"px0/internal/tui/gitactions"
 	"px0/internal/tui/handoff"
 	"px0/internal/tui/herdr"
 	"px0/internal/tui/prreview"
@@ -45,7 +46,9 @@ func runTUI(args []string) {
 	}
 	// The pull request reviewer swaps its engine in and out of the switch, so
 	// the app keeps one client whether it shows local changes or a pull request.
-	sw := engine.NewSwitch(engine.NewHTTP(baseURL, nil))
+	// Git actions always act on the local repository.
+	local := engine.NewHTTP(baseURL, nil)
+	sw := engine.NewSwitch(local)
 	reviewer := prreview.New(prreview.Config{
 		Switch: sw,
 		Local:  engine.NewPRHTTP(baseURL, nil),
@@ -56,6 +59,7 @@ func runTUI(args []string) {
 		Sink:   herdr.NewSink(herdr.NewCLI(herdr.ExecRunner(herdrBin(os.Getenv)), herdr.UnixSocket(os.Getenv("HERDR_SOCKET_PATH"))), origin),
 	}
 	handoff.Install(&cfg)
+	gitactions.Install(&cfg, local)
 	reviewer.Extend(&cfg)
 
 	if prURL != "" {
