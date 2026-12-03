@@ -29,14 +29,15 @@ const (
 type (
 	metaMsg       engine.Meta
 	snapMsg       engine.Snapshot // from Changes
-	streamMsg     engine.Snapshot // from the change stream
-	subscribedMsg <-chan engine.Snapshot
+	streamMsg     engine.Update   // from the change stream
+	subscribedMsg <-chan engine.Update
 	streamEndMsg  struct{}
 	errMsg        struct{ err error }
 	subErrMsg     struct{ err error } // the change stream could not start
 	pollMsg       struct{}
 	diffMsg       struct {
 		key engine.Key
+		seq int
 		fd  engine.FileDiff
 		err error
 	}
@@ -77,6 +78,8 @@ type Model struct {
 	fScroll int
 	curKey  *engine.Key // the file whose diff is wanted
 	cur     *loaded     // its diff, once loaded
+	diffSeq int         // numbers diff requests in the order they were made
+	diffAns int         // the newest request answered; below diffSeq one is in flight
 
 	unified *bool // the reviewer's choice from v; nil lets the pane width decide
 	effUni  bool  // the mode currently drawn
@@ -92,7 +95,7 @@ type Model struct {
 	dragMoved bool
 
 	panel  Panel
-	stream <-chan engine.Snapshot
+	stream <-chan engine.Update
 }
 
 // New builds the model for cfg.
@@ -176,83 +179,89 @@ func (m *Model) subscribe() tea.Cmd {
 	}
 }
 
-func waitSnapshot(ch <-chan engine.Snapshot) tea.Cmd {
+func waitSnapshot(ch <-chan engine.Update) tea.Cmd {
 	return func() tea.Msg {
-		s, ok := <-ch
+		u, ok := <-ch
 		if !ok {
 			return streamEndMsg{}
 		}
-		return streamMsg(s)
+		return streamMsg(u)
 	}
 }
 
+// loadDiff asks for k's diff, numbering the request so applyDiff can drop
+// answers that arrive out of order.
 func (m *Model) loadDiff(k engine.Key) tea.Cmd {
+	m.diffSeq++
+	seq := m.diffSeq
 	return func() tea.Msg {
 		fd, err := m.cfg.Engine.Diff(m.ctx, k.Path, k.Group)
-		return diffMsg{k, fd, err}
+		return diffMsg{k, seq, fd, err}
 	}
 }
 
-// Update implements tea.Model.
+// Update implements tea.Model. Key presses go to the open panel, if any;
+// every other message is handled by the app and then passed to the panel.
 func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	if k, ok := msg.(tea.KeyPressMsg); ok {
+		return m, m.key(k)
+	}
+	cmd := m.update(msg)
+	if m.panel != nil {
+		cmd = tea.Batch(cmd, m.panel.Update(msg, m))
+	}
+	return m, cmd
+}
+
+func (m *Model) update(msg tea.Msg) tea.Cmd {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		m.w, m.h = msg.Width, msg.Height
 		m.lay = computeLayout(m.w, m.h)
 		m.syncMode()
 		m.clampAll()
-		return m, nil
 	case metaMsg:
 		m.meta = engine.Meta(msg)
-		return m, nil
 	case errMsg:
 		m.err = msg.err.Error()
-		return m, nil
 	case subErrMsg:
 		// No live updates: say so, and fall back to a one-off read so the
 		// reviewer still sees the current changes.
 		m.err = msg.err.Error()
-		return m, m.loadChanges()
+		return m.loadChanges()
 	case subscribedMsg:
 		m.stream = msg
-		return m, waitSnapshot(msg)
-	case streamEndMsg:
-		return m, nil
+		return waitSnapshot(msg)
 	case snapMsg:
-		return m, tea.Batch(m.applySnapshot(engine.Snapshot(msg)), m.refreshMeta())
+		return tea.Batch(m.applySnapshot(engine.Snapshot(msg)), m.refreshMeta())
 	case streamMsg:
+		if msg.Err != nil {
+			m.err = msg.Err.Error()
+			return waitSnapshot(m.stream)
+		}
 		m.err = ""
-		return m, tea.Batch(m.applySnapshot(engine.Snapshot(msg)), m.refreshMeta(), waitSnapshot(m.stream))
+		return tea.Batch(m.applySnapshot(msg.Snapshot), m.refreshMeta(), waitSnapshot(m.stream))
 	case diffMsg:
 		m.applyDiff(msg)
-		return m, nil
 	case pollMsg:
 		var cmd tea.Cmd
-		if m.curKey != nil {
+		if m.curKey != nil && m.diffAns == m.diffSeq {
 			cmd = m.loadDiff(*m.curKey)
 		}
 		if m.cfg.PollInterval > 0 {
-			return m, tea.Batch(cmd, m.tick())
+			return tea.Batch(cmd, m.tick())
 		}
-		return m, cmd
-	case tea.KeyPressMsg:
-		return m, m.key(msg)
+		return cmd
 	case tea.MouseClickMsg:
-		return m, m.click(msg.Mouse())
+		return m.click(msg.Mouse())
 	case tea.MouseMotionMsg:
 		m.drag(msg.Mouse())
-		return m, nil
 	case tea.MouseReleaseMsg:
 		m.release()
-		return m, nil
 	case tea.MouseWheelMsg:
 		m.wheel(msg.Mouse())
-		return m, nil
 	}
-	if m.panel != nil {
-		return m, m.panel.Update(msg, m)
-	}
-	return m, nil
+	return nil
 }
 
 var _ tea.Model = (*Model)(nil)

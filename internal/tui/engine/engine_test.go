@@ -68,12 +68,16 @@ func TestFake(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if s := <-ch; len(s.Changes) != 1 {
-		t.Errorf("first snapshot = %v", s)
+	if u := <-ch; u.Err != nil || len(u.Snapshot.Changes) != 1 {
+		t.Errorf("first update = %v", u)
 	}
 	f.Push(Snapshot{})
-	if s := <-ch; len(s.Changes) != 0 {
-		t.Errorf("pushed snapshot = %v", s)
+	if u := <-ch; u.Err != nil || len(u.Snapshot.Changes) != 0 {
+		t.Errorf("pushed update = %v", u)
+	}
+	f.Fail(errors.New("stream broke"))
+	if u := <-ch; u.Err == nil || u.Err.Error() != "stream broke" {
+		t.Errorf("failure update = %v", u)
 	}
 	cancel()
 	select {

@@ -204,19 +204,26 @@ func AllAdded(path string, data []byte) FileDiff {
 
 // Subscribe implements Client over /api/git/stream (Server-Sent Events). The
 // engine sends the current status on connect and again whenever it changes.
-// A lost stream is re-dialed until ctx ends.
-func (h *HTTP) Subscribe(ctx context.Context) (<-chan Snapshot, error) {
+// A lost stream is re-dialed until ctx ends; read and dial failures are sent
+// as errors along the way.
+func (h *HTTP) Subscribe(ctx context.Context) (<-chan Update, error) {
 	resp, err := h.get(ctx, "/api/git/stream", nil, "text/event-stream")
 	if err != nil {
 		return nil, err
 	}
-	out := make(chan Snapshot, 1)
+	out := make(chan Update, 1)
 	go func() {
 		defer close(out)
 		for {
-			h.pump(ctx, resp.Body, out)
+			err = h.pump(ctx, resp.Body, out)
 			resp.Body.Close()
 			for {
+				if ctx.Err() != nil {
+					return
+				}
+				if err != nil && !send(ctx, out, Update{Err: fmt.Errorf("change stream: %w", err)}) {
+					return
+				}
 				select {
 				case <-ctx.Done():
 					return
@@ -231,25 +238,44 @@ func (h *HTTP) Subscribe(ctx context.Context) (<-chan Snapshot, error) {
 	return out, nil
 }
 
+// send delivers u unless ctx ends first.
+func send(ctx context.Context, out chan<- Update, u Update) bool {
+	select {
+	case out <- u:
+		return true
+	case <-ctx.Done():
+		return false
+	}
+}
+
 // pump reads SSE frames from r, forwarding each git-status event, until the
-// stream ends or ctx does.
-func (h *HTTP) pump(ctx context.Context, r io.Reader, out chan<- Snapshot) {
-	sc := bufio.NewScanner(r)
-	sc.Buffer(make([]byte, 64<<10), 8<<20)
+// stream ends (nil), a read fails (its error) or ctx ends. Lines have no
+// length limit, since one event carries the whole status.
+func (h *HTTP) pump(ctx context.Context, r io.Reader, out chan<- Update) error {
+	br := bufio.NewReader(r)
 	var event string
 	var data []string
-	for sc.Scan() {
-		line := sc.Text()
+	for {
+		line, err := br.ReadString('\n')
+		if err == io.EOF {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		line = strings.TrimSuffix(strings.TrimSuffix(line, "\n"), "\r")
 		switch {
 		case line == "":
 			if event == "git-status" && len(data) > 0 {
 				var p statusPayload
-				if json.Unmarshal([]byte(strings.Join(data, "\n")), &p) == nil {
-					select {
-					case out <- p.snapshot():
-					case <-ctx.Done():
-						return
-					}
+				var u Update
+				if err := json.Unmarshal([]byte(strings.Join(data, "\n")), &p); err != nil {
+					u.Err = fmt.Errorf("change stream: bad git-status event: %w", err)
+				} else {
+					u.Snapshot = p.snapshot()
+				}
+				if !send(ctx, out, u) {
+					return nil
 				}
 			}
 			event, data = "", nil

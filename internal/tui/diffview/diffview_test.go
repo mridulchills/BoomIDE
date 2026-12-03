@@ -234,6 +234,55 @@ func TestExtract(t *testing.T) {
 	}
 }
 
+// twoHunks has rows (both modes): 0 header, 1-3 first hunk (new lines 3-5),
+// 4 header, 5-7 second hunk (new lines 40-42).
+func twoHunks() *diffmodel.Model {
+	hunk := func(start int) engine.Hunk {
+		h := engine.Hunk{OldStart: start, NewStart: start}
+		for i := 0; i < 3; i++ {
+			h.Rows = append(h.Rows, engine.Row{Kind: engine.Context, OldLine: start + i, NewLine: start + i, Text: fmt.Sprint("line ", start+i)})
+		}
+		return h
+	}
+	return diffmodel.New(engine.FileDiff{Path: "f.go", Hunks: []engine.Hunk{hunk(3), hunk(40)}})
+}
+
+func TestExtractStaysInAnchorHunk(t *testing.T) {
+	m := twoHunks()
+	for _, unified := range []bool{false, true} {
+		for _, side := range []selection.Side{selection.New, selection.Old} {
+			down := Extract(m, unified, 1, 7, side)
+			if down.StartLine != 3 || down.EndLine != 5 || down.Lines() != strings.Count(down.Text, "\n")+1 {
+				t.Errorf("unified=%v %v down = %+v", unified, side, down)
+			}
+			up := Extract(m, unified, 6, 1, side)
+			if up.StartLine != 40 || up.EndLine != 41 || up.Lines() != strings.Count(up.Text, "\n")+1 {
+				t.Errorf("unified=%v %v up = %+v", unified, side, up)
+			}
+		}
+	}
+}
+
+func TestClamp(t *testing.T) {
+	m := twoHunks()
+	for _, c := range []struct{ anchor, head, want int }{
+		{1, 3, 3},   // inside the hunk
+		{1, 7, 3},   // down across the next header
+		{1, 99, 3},  // far past the end
+		{6, 1, 4},   // up to the anchor's own header
+		{6, -5, 4},  // far above the top
+		{4, 2, 4},   // anchor on a header: up stays on it
+		{4, 7, 7},   // anchor on a header: down covers its hunk
+		{6, 99, 99}, // last hunk: the caller bounds the end
+	} {
+		for _, unified := range []bool{false, true} {
+			if got := Clamp(m, unified, c.anchor, c.head); got != c.want {
+				t.Errorf("unified=%v Clamp(%d, %d) = %d, want %d", unified, c.anchor, c.head, got, c.want)
+			}
+		}
+	}
+}
+
 func BenchmarkRender(b *testing.B) {
 	var rows []engine.Row
 	for i := 1; i <= 50000; i++ {

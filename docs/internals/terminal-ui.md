@@ -34,7 +34,10 @@ Two engine behaviors shape the client:
 
 - The change stream fires when the *file list* changes, not when an already
   modified file is edited again. The UI therefore also re-reads the open file's
-  diff every 1.5 s and redraws only when its content differs.
+  diff every 1.5 s and redraws only when its content differs. A poll is skipped
+  while an earlier read is still running, answers that arrive out of order are
+  dropped, and a failed re-read keeps the diff already shown. If the stream
+  breaks, the footer shows why until the next snapshot arrives.
 - `/api/diff` is working tree against `HEAD`. A file that is staged and then
   edited again appears in both the Staged and Unstaged groups, and both show
   that combined diff. Separate index-vs-HEAD and worktree-vs-index views need an
@@ -69,7 +72,8 @@ Each package has a small surface and tests plus a benchmark (`make verify`).
   choice holds across resizes.
 - **Mouse.** Click a file to open it, wheel to scroll the list or diff, drag
   over diff lines to select them (dragging past the edge scrolls). The column
-  you start in decides old or new side.
+  you start in decides old or new side. A selection stays inside the hunk it
+  started in, so its line range always matches its text.
 - **Keyboard.** `q` quits, `?` shows help generated from the keymap. Single
   letters inside lists: `j`/`k` move, `g`/`G` jump, `n`/`N` hunks, `V` selects
   lines, `v` toggles unified, `tab` switches focus, `[`/`]` step through files.

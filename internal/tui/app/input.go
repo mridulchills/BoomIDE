@@ -192,8 +192,8 @@ func (m *Model) drag(ev tea.Mouse) {
 	}
 	m.dragMoved = true
 	m.selActive = true
-	m.selHead = hit.Row
-	m.dCursor = hit.Row
+	m.selHead = diffview.Clamp(m.cur.model, m.effUni, m.selAnchor, hit.Row)
+	m.dCursor = m.selHead
 	m.refreshSelection()
 }
 

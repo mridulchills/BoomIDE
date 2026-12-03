@@ -74,7 +74,7 @@ func Mocha() Theme {
 		Peach:     RGB(0xfab387),
 		Teal:      RGB(0x94e2d5),
 		Sky:       RGB(0x89dceb),
-		Lavender:  RGB(0xb4befc),
+		Lavender:  RGB(0xb4befe),
 		Pink:      RGB(0xf5c2e7),
 		Rosewater: RGB(0xf5e0dc),
 	}

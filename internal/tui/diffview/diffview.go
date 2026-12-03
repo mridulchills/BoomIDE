@@ -240,13 +240,36 @@ func Locate(m *diffmodel.Model, p Params, x, y int) (Hit, bool) {
 	return Hit{i, side}, true
 }
 
-// Extract builds the Selection for rows lo..hi (inclusive, any order) on side.
-// Rows with no line on that side (headers, the blank half of a change) are
-// skipped. The result is empty when no row qualifies.
-func Extract(m *diffmodel.Model, unified bool, lo, hi int, side selection.Side) selection.Selection {
-	if lo > hi {
-		lo, hi = hi, lo
+// Clamp limits head to the hunk that holds anchor, so the rows between them
+// never cross a hunk header and a selection stays one contiguous range.
+func Clamp(m *diffmodel.Model, unified bool, anchor, head int) int {
+	n := m.Rows(unified)
+	header := func(i int) bool {
+		if unified {
+			return m.Uni[i].Header != ""
+		}
+		return m.Side[i].Header != ""
 	}
+	for i := max(anchor+1, 0); i <= head && i < n; i++ {
+		if header(i) {
+			return i - 1
+		}
+	}
+	for i := min(anchor, n-1); i > head && i >= 0; i-- {
+		if header(i) {
+			return i
+		}
+	}
+	return head
+}
+
+// Extract builds the Selection for rows anchor..head (inclusive, either
+// order) on side, limited to anchor's hunk (see Clamp). Rows with no line on
+// that side (headers, the blank half of a change) are skipped. The result is
+// empty when no row qualifies.
+func Extract(m *diffmodel.Model, unified bool, anchor, head int, side selection.Side) selection.Selection {
+	head = Clamp(m, unified, anchor, head)
+	lo, hi := min(anchor, head), max(anchor, head)
 	sel := selection.Selection{Path: m.Path, Side: side}
 	var lines []string
 	add := func(line int, text string) {

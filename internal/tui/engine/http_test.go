@@ -2,12 +2,15 @@ package engine
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/iotest"
 	"time"
 )
 
@@ -193,24 +196,86 @@ func TestHTTPSubscribe(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Each connection: a snapshot, then the malformed event reported as an
+	// error. The first connection's clean end is re-dialed without an error.
 	for _, branch := range []string{"b1", "b2"} {
-		select {
-		case s := <-ch:
-			if s.Branch != branch || len(s.Changes) != 1 {
-				t.Fatalf("snapshot = %+v, want branch %s", s, branch)
-			}
-		case <-time.After(3 * time.Second):
-			t.Fatalf("no snapshot for %s", branch)
+		u := next(t, ch)
+		if u.Err != nil || u.Snapshot.Branch != branch || len(u.Snapshot.Changes) != 1 {
+			t.Fatalf("update = %+v, want branch %s", u, branch)
+		}
+		if u := next(t, ch); u.Err == nil || !strings.Contains(u.Err.Error(), "bad git-status event") {
+			t.Fatalf("malformed event not reported: %+v", u)
 		}
 	}
 	cancel()
+	drainClosed(t, ch)
+}
+
+func next(t *testing.T, ch <-chan Update) Update {
+	t.Helper()
 	select {
-	case _, ok := <-ch:
-		if ok {
-			t.Error("snapshot after cancel")
+	case u, ok := <-ch:
+		if !ok {
+			t.Fatal("stream closed")
 		}
+		return u
 	case <-time.After(3 * time.Second):
-		t.Fatal("channel not closed after cancel")
+		t.Fatal("no update")
+	}
+	return Update{}
+}
+
+// drainClosed reads until the channel closes, failing if it stays open.
+func drainClosed(t *testing.T, ch <-chan Update) {
+	t.Helper()
+	deadline := time.After(3 * time.Second)
+	for {
+		select {
+		case _, ok := <-ch:
+			if !ok {
+				return
+			}
+		case <-deadline:
+			t.Fatal("channel not closed after cancel")
+		}
+	}
+}
+
+func TestSubscribeDeliversEventsOverEightMiB(t *testing.T) {
+	path := strings.Repeat("p", 9<<20)
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/git/stream", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		sseEvent(w, "git-status", `{"git":true,"statuses":{"`+path+`":"U"}}`)
+		<-r.Context().Done()
+	})
+	c := serve(t, mux)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	ch, err := c.Subscribe(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	u := next(t, ch)
+	if u.Err != nil || len(u.Snapshot.Changes) != 1 || len(u.Snapshot.Changes[0].Path) != len(path) {
+		t.Fatalf("large event: err=%v changes=%d", u.Err, len(u.Snapshot.Changes))
+	}
+}
+
+func TestPumpReadErrors(t *testing.T) {
+	ctx := context.Background()
+	c := NewHTTP("http://x", nil)
+	out := make(chan Update, 4)
+	frame := "event: git-status\r\ndata: {\"git\":true,\"branch\":\"crlf\"}\r\n\r\n"
+	boom := errors.New("connection reset")
+	if err := c.pump(ctx, io.MultiReader(strings.NewReader(frame), iotest.ErrReader(boom)), out); !errors.Is(err, boom) {
+		t.Fatalf("read error = %v, want %v", err, boom)
+	}
+	if u := <-out; u.Err != nil || u.Snapshot.Branch != "crlf" {
+		t.Fatalf("CRLF frame = %+v", u)
+	}
+	if err := c.pump(ctx, strings.NewReader(frame), out); err != nil {
+		t.Fatalf("clean end = %v", err)
 	}
 }
 
@@ -235,23 +300,21 @@ func TestSubscribeCancelWhileReconnecting(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	<-ch
 	up.Store(false) // the stream ended and every redial now fails
-	time.Sleep(40 * time.Millisecond)
-	cancel()
-	select {
-	case _, ok := <-ch:
-		if ok {
-			t.Error("unexpected snapshot")
-		}
-	case <-time.After(3 * time.Second):
-		t.Fatal("channel not closed while reconnecting")
+	if u := next(t, ch); u.Err != nil {
+		t.Fatalf("first update = %+v", u)
 	}
+	if u := next(t, ch); u.Err == nil || !strings.Contains(u.Err.Error(), "503") {
+		t.Fatalf("failed redial not reported: %+v", u)
+	}
+	time.Sleep(40 * time.Millisecond) // unread failures pile up behind the buffer
+	cancel()
+	drainClosed(t, ch)
 }
 
 func TestPumpStopsWhenConsumerGone(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
-	out := make(chan Snapshot) // unbuffered and never read
+	out := make(chan Update) // unbuffered and never read
 	done := make(chan struct{})
 	go func() {
 		NewHTTP("http://x", nil).pump(ctx, strings.NewReader("event: git-status\ndata: {\"git\":true}\n\n"), out)

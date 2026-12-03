@@ -26,7 +26,7 @@ func (b *brokenEngine) Changes(ctx context.Context) (engine.Snapshot, error) {
 	return b.Fake.Changes(ctx)
 }
 
-func (b *brokenEngine) Subscribe(ctx context.Context) (<-chan engine.Snapshot, error) {
+func (b *brokenEngine) Subscribe(ctx context.Context) (<-chan engine.Update, error) {
 	if b.subscribe {
 		return nil, errors.New("subscribe failed")
 	}
@@ -101,8 +101,7 @@ func TestStateGuards(t *testing.T) {
 	}
 
 	// With a diff: edge lookups.
-	m.applySnapshot(engine.Snapshot{Git: true, Changes: []engine.Change{{Path: "a.go", Group: engine.Staged, Status: "A"}}})
-	m.applyDiff(diffMsg{key: engine.Key{Path: "a.go", Group: engine.Staged}, fd: goDiff("a.go")})
+	m.Update(m.applySnapshot(engine.Snapshot{Git: true, Changes: []engine.Change{{Path: "a.go", Group: engine.Staged, Status: "A"}}})())
 	if line, _ := m.lineAt(1 << 20); line != 0 {
 		t.Errorf("lineAt past the end = %d", line)
 	}
@@ -135,7 +134,7 @@ func TestStateGuards(t *testing.T) {
 		t.Error("unified deletion side")
 	}
 	// A diff of only deletions: lineAt falls back to old lines.
-	m.applyDiff(diffMsg{key: engine.Key{Path: "a.go", Group: engine.Staged}, fd: engine.FileDiff{Hunks: []engine.Hunk{{OldStart: 5, Rows: []engine.Row{{Kind: engine.Del, OldLine: 5, Text: "x"}}}}}})
+	m.applyDiff(diffMsg{key: engine.Key{Path: "a.go", Group: engine.Staged}, seq: m.diffAns + 1, fd: engine.FileDiff{Hunks: []engine.Hunk{{OldStart: 5, Rows: []engine.Row{{Kind: engine.Del, OldLine: 5, Text: "x"}}}}}})
 	if line, old := m.lineAt(1); line != 5 || !old {
 		t.Errorf("lineAt(del only, unified) = %d,%v", line, old)
 	}

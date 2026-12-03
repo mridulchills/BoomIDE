@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -650,14 +651,197 @@ func TestPollTickRearms(t *testing.T) {
 }
 
 func TestStaleDiffIgnored(t *testing.T) {
+	f := fixture()
+	m := New(Config{Engine: f, PollInterval: -1})
+	defer m.Close()
+	m.Update(tea.WindowSizeMsg{Width: 140, Height: 24})
+	s, _ := f.Changes(context.Background())
+	first := m.applySnapshot(s) // a.go opens; its request is in flight...
+	second := m.stepFile(1)     // ...when src/main.go opens
+	m.Update(first())           // the old file answers first: dropped
+	if m.cur != nil {
+		t.Fatalf("answer for a file no longer open was applied: %+v", m.cur.key)
+	}
+	m.Update(second())
+	src := engine.Key{Path: "src/main.go", Group: engine.Unstaged}
+	if m.cur == nil || m.cur.key != src {
+		t.Fatal("the open file's diff was not applied")
+	}
+
+	// Two reloads of the open file answer in reverse order: the older one
+	// must not replace the newer.
+	older := m.loadDiff(src)()
+	d := goDiff("src/main.go")
+	d.Hunks[0].Rows[1].Text = "newer text"
+	f.Set(src, d)
+	m.Update(m.loadDiff(src)())
+	m.Update(older)
+	if got := m.cur.raw.Hunks[0].Rows[1].Text; got != "newer text" {
+		t.Fatalf("an out-of-order answer replaced the diff: %q", got)
+	}
+	m.applyDiff(diffMsg{}) // never requested: dropped
+}
+
+// gatedEngine holds Diff calls while hold is set, until release closes.
+type gatedEngine struct {
+	*engine.Fake
+	hold    atomic.Bool
+	release chan struct{}
+	calls   atomic.Int32
+}
+
+func (g *gatedEngine) Diff(ctx context.Context, path string, group engine.Group) (engine.FileDiff, error) {
+	g.calls.Add(1)
+	if g.hold.Load() {
+		select {
+		case <-g.release:
+		case <-ctx.Done():
+		}
+	}
+	return g.Fake.Diff(ctx, path, group)
+}
+
+func TestPollSkipsWhileLoadInFlight(t *testing.T) {
+	g := &gatedEngine{Fake: fixture(), release: make(chan struct{})}
+	h := newHarness(t, g, Config{})
+	h.start(140, 24)
+	base := g.calls.Load()
+	g.hold.Store(true)
+	for i := 0; i < 3; i++ {
+		h.send(pollMsg{})
+	}
+	h.settle()
+	if got := g.calls.Load() - base; got != 1 {
+		t.Fatalf("polls with a load in flight issued %d requests, want 1", got)
+	}
+	g.hold.Store(false)
+	close(g.release)
+	h.settle()
+	h.send(pollMsg{})
+	h.settle()
+	if got := g.calls.Load() - base; got != 2 {
+		t.Fatalf("poll after the answer issued %d requests in total, want 2", got)
+	}
+}
+
+func TestFailedReloadKeepsDiff(t *testing.T) {
+	f := fixture()
+	h := newHarness(t, f, Config{})
+	h.start(140, 24)
+	h.key("enter")
+	h.send(keyMsg("G"))
+	h.key("V")
+	h.send(keyMsg("k"))
+	cursor, scroll := h.m.dCursor, h.m.dScroll
+	f.DiffErr = errors.New("engine busy")
+	h.send(pollMsg{})
+	h.settle()
+	h.mustNot("Cannot load diff")
+	h.must("@@")
+	if h.m.dCursor != cursor || h.m.dScroll != scroll || !h.m.selActive {
+		t.Fatalf("a failed reload disturbed the view: cursor %d/%d scroll %d/%d sel=%v",
+			h.m.dCursor, cursor, h.m.dScroll, scroll, h.m.selActive)
+	}
+}
+
+func TestStreamErrorShownThenCleared(t *testing.T) {
+	f := fixture()
+	h := newHarness(t, f, Config{})
+	h.start(140, 24)
+	f.Fail(errors.New("change stream: connection reset"))
+	h.settle()
+	h.must("connection reset")
+	// The stream is still read: the next snapshot clears the error.
+	s, _ := f.Changes(context.Background())
+	s.Branch = "next-branch"
+	f.Push(s)
+	h.settle()
+	h.mustNot("connection reset")
+	h.must("next-branch")
+}
+
+func TestSelectionStaysInAnchorHunk(t *testing.T) {
+	// goDiff side-by-side rows: 0 header, 1-41 first hunk (new lines 1-41),
+	// 42 header, 43 second hunk (line 90).
+	contiguous := func(s selection.Selection) bool {
+		return !s.Empty() && s.Lines() == strings.Count(s.Text, "\n")+1
+	}
 	h := newHarness(t, fixture(), Config{})
 	h.start(140, 24)
-	h.key("j")
-	h.send(diffMsg{key: engine.Key{Path: "a.go", Group: engine.Staged}, fd: engine.FileDiff{Path: "stale"}})
-	h.mustNot("stale")
-	m := New(Config{Engine: fixture()})
-	m.applyDiff(diffMsg{}) // nothing wanted: dropped
-	m.Close()
+	h.key("enter")
+
+	// Keyboard, downward: the cursor stops at the last row of the hunk.
+	h.send(keyMsg("j"))
+	h.key("V")
+	h.send(keyMsg("G"))
+	if s := h.m.Selection(); !contiguous(s) || s.StartLine != 1 || s.EndLine != 41 || h.m.dCursor != 41 {
+		t.Fatalf("down: cursor %d selection %+v", h.m.dCursor, s)
+	}
+	h.key("esc")
+
+	// Keyboard, upward from the second hunk: the cursor stops at its header.
+	h.send(keyMsg("G"))
+	h.key("V")
+	for i := 0; i < 3; i++ {
+		h.send(keyMsg("k"))
+	}
+	if s := h.m.Selection(); !contiguous(s) || s.StartLine != 90 || s.EndLine != 90 || h.m.dCursor != 42 {
+		t.Fatalf("up: cursor %d selection %+v", h.m.dCursor, s)
+	}
+	h.key("esc")
+
+	// Mouse: dragging from the first hunk into the second stops at the first's end.
+	h.m.dScroll = 23 // rows 23..43 on screen
+	x := h.m.lay.diffX + h.m.lay.diffW - 5
+	h.mouse(click(x, h.m.lay.diffTop+40-23))
+	h.mouse(move(x, h.m.lay.diffTop+43-23))
+	h.mouse(release(x, h.m.lay.diffTop+43-23))
+	if s := h.m.Selection(); !contiguous(s) || s.StartLine != 40 || s.EndLine != 41 || h.m.dCursor != 41 {
+		t.Fatalf("drag: cursor %d selection %+v", h.m.dCursor, s)
+	}
+}
+
+// recPanel records the type of every message it receives.
+type recPanel struct{ got map[string]bool }
+
+func (*recPanel) ID() string { return "rec" }
+func (p *recPanel) Update(msg tea.Msg, _ Host) tea.Cmd {
+	p.got[fmt.Sprintf("%T", msg)] = true
+	return nil
+}
+func (*recPanel) View(int, int, theme.Theme) []string { return nil }
+
+func TestPanelGetsEveryMessage(t *testing.T) {
+	f := fixture()
+	p := &recPanel{got: map[string]bool{}}
+	h := newHarness(t, f, Config{Panels: []Panel{p}})
+	h.start(140, 24)
+	h.m.OpenPanel("rec")
+	h.send(tea.WindowSizeMsg{Width: 120, Height: 30})
+	s, _ := f.Changes(context.Background())
+	s.Branch = "other"
+	f.Push(s)
+	h.settle()
+	h.send(pollMsg{})
+	h.settle()
+	h.send(errMsg{errors.New("x")})
+	h.mouse(click(50, 5))
+	h.mouse(move(50, 6))
+	h.mouse(release(50, 6))
+	h.mouse(tea.MouseWheelMsg{X: 50, Y: 5, Button: tea.MouseWheelDown})
+	h.key("a")
+	for _, want := range []string{
+		"tea.WindowSizeMsg", "app.streamMsg", "app.diffMsg", "app.pollMsg", "app.errMsg",
+		"tea.MouseClickMsg", "tea.MouseMotionMsg", "tea.MouseReleaseMsg", "tea.MouseWheelMsg", "tea.KeyPressMsg",
+	} {
+		if !p.got[want] {
+			t.Errorf("panel never got %s (got %v)", want, p.got)
+		}
+	}
+	// The app still handled them: the resize and the new snapshot took effect.
+	if h.m.w != 120 || h.m.snap.Branch != "other" {
+		t.Fatalf("app skipped messages while the panel was open: w=%d branch=%q", h.m.w, h.m.snap.Branch)
+	}
 }
 
 func TestHelpOverlay(t *testing.T) {
@@ -980,9 +1164,7 @@ func BenchmarkViewLargeDiff(b *testing.B) {
 	m.Update(tea.WindowSizeMsg{Width: 200, Height: 50})
 	m.Update(metaMsg(engine.Meta{Name: "big", Ready: true, Git: true}))
 	snap, _ := f.Changes(context.Background())
-	m.applySnapshot(snap)
-	fd, _ := f.Diff(context.Background(), "big.go", engine.Unstaged)
-	m.applyDiff(diffMsg{key: engine.Key{Path: "big.go", Group: engine.Unstaged}, fd: fd})
+	m.Update(m.applySnapshot(snap)())
 	m.dScroll = 50000
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {

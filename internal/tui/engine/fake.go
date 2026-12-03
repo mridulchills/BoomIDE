@@ -13,7 +13,7 @@ type Fake struct {
 	meta     Meta
 	snap     Snapshot
 	diffs    map[Key]FileDiff
-	subs     []chan Snapshot
+	subs     []chan Update
 	DiffErr  error // returned by Diff when set
 	DiffHits int   // number of Diff calls served
 }
@@ -55,12 +55,13 @@ func (f *Fake) Diff(_ context.Context, path string, group Group) (FileDiff, erro
 	return d, nil
 }
 
-// Subscribe implements Client: the current snapshot first, then every Push.
-func (f *Fake) Subscribe(ctx context.Context) (<-chan Snapshot, error) {
+// Subscribe implements Client: the current snapshot first, then every Push
+// and Fail.
+func (f *Fake) Subscribe(ctx context.Context) (<-chan Update, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	ch := make(chan Snapshot, 16)
-	ch <- f.snap
+	ch := make(chan Update, 16)
+	ch <- Update{Snapshot: f.snap}
 	f.subs = append(f.subs, ch)
 	go func() {
 		<-ctx.Done()
@@ -89,9 +90,20 @@ func (f *Fake) Push(s Snapshot) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.snap = s
+	f.broadcast(Update{Snapshot: s})
+}
+
+// Fail sends a stream failure to every subscriber.
+func (f *Fake) Fail(err error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.broadcast(Update{Err: err})
+}
+
+func (f *Fake) broadcast(u Update) {
 	for _, ch := range f.subs {
 		select {
-		case ch <- s:
+		case ch <- u:
 		default:
 		}
 	}

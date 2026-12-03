@@ -27,8 +27,8 @@ func TestBlend(t *testing.T) {
 
 func TestMochaPalette(t *testing.T) {
 	m := Mocha()
-	for name, c := range map[string]color.Color{"base": m.Base, "text": m.Text, "red": m.Red, "green": m.Green, "mauve": m.Mauve} {
-		want := map[string]string{"base": "#1e1e2e", "text": "#cdd6f4", "red": "#f38ba8", "green": "#a6e3a1", "mauve": "#cba6f7"}[name]
+	for name, c := range map[string]color.Color{"base": m.Base, "text": m.Text, "red": m.Red, "green": m.Green, "mauve": m.Mauve, "lavender": m.Lavender} {
+		want := map[string]string{"base": "#1e1e2e", "text": "#cdd6f4", "red": "#f38ba8", "green": "#a6e3a1", "mauve": "#cba6f7", "lavender": "#b4befe"}[name]
 		if Hex(c) != want {
 			t.Errorf("%s = %s, want %s", name, Hex(c), want)
 		}

@@ -60,12 +60,17 @@ func (m *Model) open(i int) tea.Cmd {
 }
 
 // applyDiff installs a loaded diff if it is still the one wanted, and only
-// disturbs the view when its content actually changed.
+// disturbs the view when its content actually changed. A failed reload keeps
+// the diff already shown.
 func (m *Model) applyDiff(d diffMsg) {
+	if d.seq <= m.diffAns {
+		return // older than an answer already handled
+	}
+	m.diffAns = d.seq
 	if m.curKey == nil || *m.curKey != d.key {
 		return // a stale answer for a file no longer open
 	}
-	if m.cur != nil && m.cur.key == d.key && m.cur.err == nil && d.err == nil && reflect.DeepEqual(m.cur.raw, d.fd) {
+	if m.cur != nil && m.cur.key == d.key && m.cur.err == nil && (d.err != nil || reflect.DeepEqual(m.cur.raw, d.fd)) {
 		return
 	}
 	l := &loaded{key: d.key, raw: d.fd, err: d.err}
@@ -200,6 +205,9 @@ func (m *Model) setCursor(row int) {
 	n := m.rows()
 	if n == 0 {
 		return
+	}
+	if m.selActive {
+		row = diffview.Clamp(m.cur.model, m.effUni, m.selAnchor, row)
 	}
 	m.dCursor = min(max(row, 0), n-1)
 	switch {

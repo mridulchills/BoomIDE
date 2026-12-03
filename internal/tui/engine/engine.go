@@ -134,6 +134,13 @@ type Meta struct {
 	Ready bool // false while the engine is still scanning the workspace
 }
 
+// Update is one item on a Subscribe stream: a fresh snapshot, or, when Err is
+// set, why the stream failed. The stream stays open after an error.
+type Update struct {
+	Snapshot Snapshot
+	Err      error
+}
+
 // Client is everything the UI needs from the engine.
 type Client interface {
 	// Meta describes the workspace.
@@ -144,6 +151,7 @@ type Client interface {
 	// all-added.
 	Diff(ctx context.Context, path string, group Group) (FileDiff, error)
 	// Subscribe streams a snapshot now and again after every change until ctx
-	// ends, when the channel is closed. Implementations reconnect on their own.
-	Subscribe(ctx context.Context) (<-chan Snapshot, error)
+	// ends, when the channel is closed. Implementations reconnect on their own
+	// and report each failure as an Update with Err set.
+	Subscribe(ctx context.Context) (<-chan Update, error)
 }
