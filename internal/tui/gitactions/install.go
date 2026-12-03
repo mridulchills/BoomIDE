@@ -66,13 +66,12 @@ func Install(cfg *app.Config, g engine.Git) {
 		{Keys: []string{"s"}, Action: StageFile, Context: keymap.Files, Help: "stage the file"},
 		{Keys: []string{"u"}, Action: UnstageFile, Context: keymap.Files, Help: "unstage the file"},
 		{Keys: []string{"esc"}, Action: Back, Context: keymap.Files, Help: "back to your changes (from a commit or branch view)"},
-		{Keys: []string{"l"}, Action: Unpushed, Context: keymap.Files, Help: "review unpushed commits"},
+		{Keys: []string{"L"}, Action: Unpushed, Context: keymap.Files, Help: "review unpushed commits"},
 		{Keys: []string{"s"}, Action: StageHunk, Context: keymap.Diff, Help: "stage the hunk, or the selected lines"},
 		{Keys: []string{"u"}, Action: UnstageHunk, Context: keymap.Diff, Help: "unstage the hunk, or the selected lines"},
 		{Keys: []string{"c", "cmd+enter"}, Action: Commit, Context: keymap.Global, Help: "commit staged changes"},
 		{Keys: []string{"P"}, Action: Push, Context: keymap.Global, Help: "push the branch"},
 		{Keys: []string{"U"}, Action: Pull, Context: keymap.Global, Help: "pull (fast-forward only)"},
-		{Keys: []string{"l"}, Action: Unpushed, Context: keymap.Global, Help: "review unpushed commits (from the file list)"},
 		{Keys: []string{"B"}, Action: Branch, Context: keymap.Global, Help: "review this branch against the default branch"},
 	} {
 		cfg.Keys.Register(b)

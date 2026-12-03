@@ -467,7 +467,7 @@ func TestUnpushedCommitsView(t *testing.T) {
 		"bbbb2222\x00x.go": {Path: "x.go", Hunks: []engine.Hunk{{NewStart: 1, Rows: rows("+++", 1)}}},
 		"bbbb2222\x00y.go": {Path: "y.go", Hunks: []engine.Hunk{{OldStart: 1, NewStart: 1, Rows: rows("c-+", 1)}}},
 	}
-	u.key("l")
+	u.key("L")
 	u.must("2 commits ahead of origin/feat")
 	u.must("second commit")
 	u.key("j", "k", "j") // second commit
@@ -499,14 +499,26 @@ func TestUnpushedCommitsView(t *testing.T) {
 
 func TestUnpushedNoticesAndErrors(t *testing.T) {
 	u := newUI(t)
-	u.key("l")
+	u.key("L")
 	u.must("No upstream branch is configured")
 	u.gf.UnpushedList = engine.Unpushed{Upstream: "origin/feat"}
-	u.key("l")
+	u.key("L")
 	u.must("No unpushed commits: the branch matches origin/feat")
 	u.gf.Err["unpushed"] = errors.New("engine down")
-	u.key("l")
+	u.key("L")
 	u.must("Cannot read commits: engine down")
+}
+
+func TestLowercaseLStillFocusesTheDiff(t *testing.T) {
+	u := newUI(t)
+	u.gf.UnpushedList = commitList()
+	u.key("j", "l") // a.go, then focus its diff
+	u.mustNot("commits ahead")
+	if len(u.calls("unpushed")) != 0 {
+		t.Error("l read the unpushed commits")
+	}
+	u.key("s")
+	u.must("Staged hunk 1 of 2 in a.go")
 }
 
 func TestUnpushedPanelKeysAndWheel(t *testing.T) {
@@ -514,9 +526,9 @@ func TestUnpushedPanelKeysAndWheel(t *testing.T) {
 	u.gf.UnpushedList = commitList()
 	u.gf.Files = map[string][]engine.CommitFile{"aaaa1111": {{Path: "q.go", Status: "M"}}}
 	u.gf.Diffs = map[string]engine.FileDiff{"aaaa1111\x00q.go": {Path: "q.go", Hunks: []engine.Hunk{{NewStart: 1, Rows: rows("+", 1)}}}}
-	u.key("l", "esc")
+	u.key("L", "esc")
 	u.mustNot("commits ahead")
-	u.key("l", "down", "pgdown", "pgup", "ctrl+d")
+	u.key("L", "down", "pgdown", "pgup", "ctrl+d")
 	u.send(tea.MouseWheelMsg{Button: tea.MouseWheelDown})
 	u.send(tea.MouseWheelMsg{Button: tea.MouseWheelUp})
 	u.send(tea.MouseWheelMsg{Button: tea.MouseWheelUp})
@@ -525,11 +537,11 @@ func TestUnpushedPanelKeysAndWheel(t *testing.T) {
 	u.must("aaaa111 second commit")
 	u.must("q.go")
 	u.gf.Err["commitfiles"] = errors.New("bad sha")
-	u.key("l", "enter")
+	u.key("L", "enter")
 	u.must("Cannot read aaaa111: bad sha")
 	delete(u.gf.Err, "commitfiles")
 	u.gf.Files["aaaa1111"] = nil
-	u.key("l", "enter")
+	u.key("L", "enter")
 	u.must("aaaa111 changed no files")
 }
 
@@ -579,9 +591,9 @@ func TestInstallPreservesConfigAndRegistersHelp(t *testing.T) {
 		t.Fatalf("config = %+v", cfg)
 	}
 	want := map[keymap.Context]map[string]keymap.Action{
-		keymap.Files:  {"s": StageFile, "u": UnstageFile, "esc": Back, "l": Unpushed},
-		keymap.Diff:   {"s": StageHunk, "u": UnstageHunk},
-		keymap.Global: {"c": Commit, "super+enter": Commit, "P": Push, "U": Pull, "B": Branch, "l": Unpushed},
+		keymap.Files:  {"s": StageFile, "u": UnstageFile, "esc": Back, "L": Unpushed, "l": keymap.ListOpen},
+		keymap.Diff:   {"s": StageHunk, "u": UnstageHunk, "l": keymap.SideNew},
+		keymap.Global: {"c": Commit, "super+enter": Commit, "P": Push, "U": Pull, "B": Branch},
 	}
 	for ctx, keys := range want {
 		for k, act := range keys {
@@ -756,7 +768,7 @@ func TestUnpushedPanelScrollsLongLists(t *testing.T) {
 		commits = append(commits, engine.Commit{Hash: fmt.Sprintf("%040d", i), Short: fmt.Sprintf("c%06d", i), Subject: fmt.Sprintf("commit number %d", i), Author: "A", Date: "now"})
 	}
 	u.gf.UnpushedList = engine.Unpushed{Upstream: "origin/feat", Commits: commits}
-	u.key("l")
+	u.key("L")
 	u.must("60 commits ahead of origin/feat")
 	u.must("commit number 0")
 	u.key("G")

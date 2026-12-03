@@ -10,7 +10,12 @@ import (
 	"testing"
 	"time"
 
+	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
+
+	"px0/internal/tui/app"
 	"px0/internal/tui/engine"
+	"px0/internal/tui/gitactions"
 	"px0/internal/tui/hunkpatch"
 )
 
@@ -537,15 +542,104 @@ func TestTUIEndpointValidation(t *testing.T) {
 	}
 }
 
-func TestTUISuggestMessageWithoutAnAgentFails(t *testing.T) {
+// tuiScreen runs the terminal UI with the git actions over the real engine, as
+// `px0 tui` wires them, and pumps its commands the way Bubble Tea would.
+type tuiScreen struct {
+	t    *testing.T
+	m    *app.Model
+	msgs chan tea.Msg
+}
+
+func (e *gitEnv) screen() *tuiScreen {
+	e.t.Helper()
+	client := e.client()
+	cfg := app.Config{Engine: client, PollInterval: -1}
+	gitactions.Install(&cfg, client)
+	s := &tuiScreen{t: e.t, m: app.New(cfg), msgs: make(chan tea.Msg, 64)}
+	e.t.Cleanup(s.m.Close)
+	s.send(tea.WindowSizeMsg{Width: 200, Height: 40})
+	s.run(s.m.Init())
+	return s
+}
+
+func (s *tuiScreen) run(cmd tea.Cmd) {
+	if cmd == nil {
+		return
+	}
+	go func() {
+		msg := cmd()
+		if b, ok := msg.(tea.BatchMsg); ok {
+			for _, c := range b {
+				s.run(c)
+			}
+			return
+		}
+		if msg != nil {
+			s.msgs <- msg
+		}
+	}()
+}
+
+func (s *tuiScreen) send(msg tea.Msg) {
+	_, cmd := s.m.Update(msg)
+	s.run(cmd)
+}
+
+func (s *tuiScreen) press(key string) {
+	s.send(tea.KeyPressMsg{Code: []rune(key)[0], Text: key})
+}
+
+// waitFor applies the UI's messages until the screen shows text.
+func (s *tuiScreen) waitFor(text string) {
+	s.t.Helper()
+	deadline := time.After(20 * time.Second)
+	for {
+		screen := ansi.Strip(s.m.View().Content)
+		if strings.Contains(screen, text) {
+			return
+		}
+		select {
+		case msg := <-s.msgs:
+			s.send(msg)
+		case <-deadline:
+			s.t.Fatalf("screen never showed %q:\n%s", text, screen)
+		}
+	}
+}
+
+func stagedChange(t *testing.T) *gitEnv {
 	e := newGitEnv(t)
 	e.file("a.txt", "one\n")
 	e.git("add", "-A")
 	e.git("commit", "-q", "-m", "init")
 	e.file("a.txt", "two\n")
 	e.git("add", "-A")
-	c := e.client()
-	if _, err := c.SuggestMessage(ctx(t)); err == nil {
-		t.Error("a message was suggested with no coding agent configured")
+	return e
+}
+
+func TestTUICommitMessageFromTheSelectedHarness(t *testing.T) {
+	isolateSettings(t)
+	e := stagedChange(t)
+	script := writeHarness(t, "echo 'feat: change a'\n")
+	m, err := newAgentManager(e.dir, "", nil)
+	if err != nil {
+		t.Fatal(err)
 	}
+	if err := m.Select(script + " {prompt}"); err != nil {
+		t.Fatal(err)
+	}
+	s := e.screen()
+	s.waitFor("a.txt")
+	s.press("c")
+	s.waitFor("Commit 1 staged file")
+	s.waitFor("feat: change a")
+	s.waitFor("Edit the message, then commit.")
+}
+
+func TestTUICommitWithoutAHarnessFallsBackToTyping(t *testing.T) {
+	isolateSettings(t)
+	s := stagedChange(t).screen()
+	s.waitFor("a.txt")
+	s.press("c")
+	s.waitFor("AI message unavailable: " + errAgentNone.Error() + ". Write one yourself.")
 }

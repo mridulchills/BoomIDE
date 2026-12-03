@@ -154,3 +154,22 @@ func BenchmarkStartTUIEngine(b *testing.B) {
 		stop()
 	}
 }
+
+func TestDisableGitPrompts(t *testing.T) {
+	t.Setenv("GIT_TERMINAL_PROMPT", "1")
+	t.Setenv("GIT_SSH_COMMAND", "")
+	os.Unsetenv("GIT_SSH_COMMAND")
+	disableGitPrompts()
+	if got := os.Getenv("GIT_TERMINAL_PROMPT"); got != "0" {
+		t.Errorf("GIT_TERMINAL_PROMPT = %q, want 0", got)
+	}
+	if got := os.Getenv("GIT_SSH_COMMAND"); got != "ssh -o BatchMode=yes" {
+		t.Errorf("GIT_SSH_COMMAND = %q", got)
+	}
+
+	t.Setenv("GIT_SSH_COMMAND", "ssh -i ~/.ssh/work")
+	disableGitPrompts()
+	if got := os.Getenv("GIT_SSH_COMMAND"); got != "ssh -i ~/.ssh/work" {
+		t.Errorf("a GIT_SSH_COMMAND the user set was replaced: %q", got)
+	}
+}

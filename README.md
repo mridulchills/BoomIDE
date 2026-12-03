@@ -101,7 +101,7 @@ listener:
 with color-coded side-by-side diffs inside the terminal, for example in a herdr
 pane. Press `?` for the keys. It also does git: `s`/`u` stage and unstage a file,
 hunk or selected lines, `c` commits with an AI-written message, `P`/`U` push and
-pull, `l` reviews unpushed commits and `B` reviews the branch against the
+pull, `L` reviews unpushed commits and `B` reviews the branch against the
 default branch. See [docs/internals/terminal-ui.md](docs/internals/terminal-ui.md).
 Inside herdr, `px0 herdr toggle` opens it beside a coding agent, and `a` types the
 selected code plus a comment into that agent's prompt.

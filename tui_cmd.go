@@ -32,6 +32,7 @@ func runTUI(args []string) {
 		fatal(err)
 	}
 	ui.Quiet = true // the screen belongs to the TUI
+	disableGitPrompts()
 
 	baseURL, stop, err := startTUIEngine(root)
 	if err != nil {
@@ -67,17 +68,33 @@ func parseTUIArgs(args []string, out io.Writer) (dir, origin string, err error) 
 	return dir, origin, nil
 }
 
+// disableGitPrompts makes git, and the ssh it runs, fail with an error instead
+// of asking for a password or passphrase on the terminal the TUI is drawing on.
+// A GIT_SSH_COMMAND the user set is left alone.
+func disableGitPrompts() {
+	os.Setenv("GIT_TERMINAL_PROMPT", "0")
+	if _, ok := os.LookupEnv("GIT_SSH_COMMAND"); !ok {
+		os.Setenv("GIT_SSH_COMMAND", "ssh -o BatchMode=yes")
+	}
+}
+
 // startTUIEngine serves the engine for root on a loopback ephemeral port and
 // returns its base URL and a function that shuts it down. The workspace is
 // indexed in the background so the first frame never waits on a big tree; the
-// engine announces readiness on its change stream.
+// engine announces readiness on its change stream. The coding harness chosen
+// in settings writes commit messages, as it does for the browser UI.
 func startTUIEngine(root string) (baseURL string, stop func(), err error) {
+	agent, err := newAgentManager(root, "", nil)
+	if err != nil {
+		return "", nil, err
+	}
 	ln, addr, err := listen("127.0.0.1", 0)
 	if err != nil {
 		return "", nil, err
 	}
 	ix := NewIndex(root)
 	pxSrv := NewServer(ix, nil)
+	pxSrv.SetAgent(agent)
 	srv := &http.Server{Handler: pxSrv}
 	srv.RegisterOnShutdown(pxSrv.EndStreams)
 	go srv.Serve(ln)
