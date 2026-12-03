@@ -105,14 +105,20 @@ Each package has a small surface and tests plus a benchmark (`make verify`).
     changed lines (`V` selects). An untracked file is staged whole.
   - `c` or `⌘⏎` opens the commit panel, prefilled with a message the coding
     agent writes for the staged changes (a loading line shows meanwhile, and
-    typing your own is fine). `⌘⏎` or `ctrl+s` commits, `esc` cancels, an empty
-    message is refused, and with nothing staged it says so instead.
+    typing your own is fine). The agent is the harness saved in px0's settings,
+    the one the browser UI's picker selects; with none selected the panel says
+    so and you write the message yourself. `⌘⏎` or `ctrl+s` commits, `esc`
+    cancels, an empty message is refused, and with nothing staged it says so
+    instead.
   - `P` pushes (never forced) and `U` pulls (fast-forward only, never merges);
-    the footer shows progress and git's own error text on failure.
-  - `l` lists the commits the branch is ahead of its upstream. `⏎` on one opens
-    its files in the normal file list, each with the diff that commit made.
-    In the diff, `l` still moves the cursor to the new column; press `tab`
-    first.
+    the footer shows progress and git's own error text on failure. Git never
+    prompts on the terminal: `px0 tui` sets `GIT_TERMINAL_PROMPT=0` and, unless
+    `GIT_SSH_COMMAND` is already set, `GIT_SSH_COMMAND='ssh -o BatchMode=yes'`,
+    so a missing credential or ssh passphrase fails with git's error instead
+    of drawing over the UI.
+  - `L` in the file list lists the commits the branch is ahead of its
+    upstream. `⏎` on one opens its files in the normal file list, each with
+    the diff that commit made. `l` keeps its usual meaning.
   - `B` lists the files the branch changes against the default branch
     (`origin/HEAD`, else `origin/main`, `origin/master`, `main`, `master`) from
     their merge-base, committed changes only.
