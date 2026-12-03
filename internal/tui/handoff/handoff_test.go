@@ -11,6 +11,7 @@ import (
 
 	"px0/internal/tui/app"
 	"px0/internal/tui/engine"
+	"px0/internal/tui/herdr"
 	"px0/internal/tui/keymap"
 	"px0/internal/tui/selection"
 	"px0/internal/tui/theme"
@@ -202,6 +203,27 @@ func TestSendFailureIsShown(t *testing.T) {
 	s.key("a", "enter")
 	s.must("Agent pane w1:p1 is gone")
 	s.mustNot("Sent a.go")
+}
+
+// With the herdr sink px0 runs with, the code is typed into the origin pane
+// and the footer asks for Enter there only when a coding agent runs in it.
+func TestSendToHerdrNeedsAnAgentInTheOriginPane(t *testing.T) {
+	f := &herdr.Fake{Procs: map[string][]herdr.Process{"w1:p1": {{Argv: []string{"-zsh"}}}}}
+	s := newScreen(t, herdr.NewSink(f, "w1:p1"))
+	s.selectLines()
+	s.key("a", "enter")
+	s.must("No coding agent is running in pane w1:p1")
+	s.mustNot("Press Enter in the agent pane")
+	if len(f.Texts) != 0 {
+		t.Fatalf("typed %q into a shell", f.Texts)
+	}
+
+	f.Procs["w1:p1"] = []herdr.Process{{Argv: []string{"claude"}}}
+	s.key("a", "enter")
+	s.must("Sent a.go:2-3. Press Enter in the agent pane")
+	if len(f.Texts["w1:p1"]) != 1 {
+		t.Errorf("typed %q", f.Texts)
+	}
 }
 
 func TestNoSelectionShowsHint(t *testing.T) {

@@ -156,7 +156,7 @@ tests never start herdr):
 | Start px0 | `herdr pane run <new> "exec sh -c '<px0> tui --herdr-origin <active>; ...'"` |
 | Move focus | `herdr pane neighbor --pane <from> --direction <dir>`, then `herdr pane focus --pane <from> --direction <dir>` |
 | Report a failed toggle | `herdr notification show px0 --body=<error>` |
-| Send to the agent | `herdr pane send-text <origin> <text>` |
+| Send to the agent | `herdr pane process-info --pane <origin>` (is an agent in the foreground?), then `herdr pane send-text <origin> <text>` |
 
 ### Sending to the agent
 
@@ -180,6 +180,14 @@ cannot inject escape sequences (including the paste end marker) into the agent's
 terminal, and the fence grows past any backticks in the code. A message over
 64 KB is refused. Outside herdr, or when the origin pane is gone, the footer
 says so and nothing is sent.
+
+px0 types into the origin pane only while a coding agent is in its
+foreground: Claude Code or another agent herdr recognizes (the kinds of
+`herdr agent start --kind`), found by the executable's name, or the name of the
+script an interpreter such as `node` runs. If the agent has exited and the pane
+is back at a shell prompt, the footer says no coding agent is running there and
+nothing is sent, so the code never reaches a shell. The footer asks you to
+press Enter in the agent pane only after a send succeeds.
 
 ## Testing
 
