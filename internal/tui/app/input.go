@@ -1,0 +1,260 @@
+package app
+
+import (
+	"strings"
+
+	tea "charm.land/bubbletea/v2"
+
+	"px0/internal/tui/diffview"
+	"px0/internal/tui/engine"
+	"px0/internal/tui/filelist"
+	"px0/internal/tui/keymap"
+	"px0/internal/tui/selection"
+)
+
+// key resolves a key press through the keymap and runs the action. While a
+// panel is open it owns the keyboard, except that ctrl+c always quits.
+func (m *Model) key(msg tea.KeyPressMsg) tea.Cmd {
+	k := msg.String()
+	if m.panel != nil {
+		if k == "ctrl+c" {
+			return m.run(keymap.Quit)
+		}
+		return m.panel.Update(msg, m)
+	}
+	act, ok := m.keys.Lookup(m.focus, k)
+	if !ok {
+		return nil
+	}
+	return m.run(act)
+}
+
+// run executes an action: configured overrides first, then built-ins, then
+// "panel:<id>".
+func (m *Model) run(a keymap.Action) tea.Cmd {
+	if fn, ok := m.actions[a]; ok {
+		return fn(m)
+	}
+	if id, ok := strings.CutPrefix(string(a), "panel:"); ok {
+		m.OpenPanel(id)
+		return nil
+	}
+	half := max(m.lay.diffH/2, 1)
+	switch a {
+	case keymap.Quit:
+		m.cancel()
+		return tea.Quit
+	case keymap.Help:
+		m.OpenPanel("help")
+	case keymap.OverlayClose:
+		m.ClosePanel()
+	case keymap.FocusToggle:
+		if m.focus == keymap.Files {
+			m.focus = keymap.Diff
+		} else {
+			m.focus = keymap.Files
+		}
+	case keymap.ViewToggle:
+		m.unified = !m.unified
+		m.syncMode()
+		m.clampAll()
+	case keymap.FileNext:
+		return m.stepFile(1)
+	case keymap.FilePrev:
+		return m.stepFile(-1)
+	case keymap.ListDown:
+		return m.stepFile(1)
+	case keymap.ListUp:
+		return m.stepFile(-1)
+	case keymap.ListFirst:
+		if i := filelist.First(m.items); i >= 0 {
+			return m.open(i)
+		}
+	case keymap.ListLast:
+		if i := filelist.Last(m.items); i >= 0 {
+			return m.open(i)
+		}
+	case keymap.ListOpen:
+		if m.curKey != nil {
+			m.focus = keymap.Diff
+		}
+	case keymap.DiffDown:
+		m.moveCursor(1)
+	case keymap.DiffUp:
+		m.moveCursor(-1)
+	case keymap.DiffHalfDown:
+		m.moveCursor(half)
+	case keymap.DiffHalfUp:
+		m.moveCursor(-half)
+	case keymap.DiffPageDown:
+		m.moveCursor(max(m.lay.diffH-1, 1))
+	case keymap.DiffPageUp:
+		m.moveCursor(-max(m.lay.diffH-1, 1))
+	case keymap.DiffTop:
+		m.setCursor(0)
+	case keymap.DiffBottom:
+		m.setCursor(m.rows() - 1)
+	case keymap.HunkNext:
+		m.hunkJump(1)
+	case keymap.HunkPrev:
+		m.hunkJump(-1)
+	case keymap.SideOld:
+		m.setSide(selection.Old)
+	case keymap.SideNew:
+		m.setSide(selection.New)
+	case keymap.SelectToggle:
+		if m.selActive {
+			m.clearSelection()
+		} else {
+			m.startSelection()
+		}
+	case keymap.DiffBack:
+		if m.selActive {
+			m.clearSelection()
+		} else {
+			m.focus = keymap.Files
+		}
+	}
+	return nil
+}
+
+func (m *Model) setSide(s selection.Side) {
+	if m.effUni {
+		return // the unified view has one column
+	}
+	m.dSide = s
+	if m.selActive {
+		m.refreshSelection()
+	}
+}
+
+// diffParams is the frame description shared by rendering and hit-testing.
+func (m *Model) diffParams() diffview.Params {
+	p := diffview.Params{Unified: m.effUni, Width: m.lay.diffW, Height: m.lay.diffH, Scroll: m.dScroll, Cursor: -1}
+	if m.focus == keymap.Diff || m.selActive {
+		p.Cursor = m.dCursor
+	}
+	if m.selActive {
+		p.Sel, p.SelLo, p.SelHi, p.SelSide = true, min(m.selAnchor, m.selHead), max(m.selAnchor, m.selHead), m.dSide
+	}
+	return p
+}
+
+func (m *Model) click(ev tea.Mouse) tea.Cmd {
+	if m.panel != nil || ev.Button != tea.MouseLeft {
+		return nil
+	}
+	switch {
+	case m.lay.inList(ev.X, ev.Y):
+		m.focus = keymap.Files
+		if i, ok := filelist.Locate(m.items, m.fScroll, ev.Y-m.lay.bodyTop); ok {
+			return m.open(i)
+		}
+	case m.lay.inDiff(ev.X, ev.Y):
+		m.focus = keymap.Diff
+		if m.cur == nil || m.cur.model == nil {
+			return nil
+		}
+		hit, ok := diffview.Locate(m.cur.model, m.diffParams(), ev.X-m.lay.diffX, ev.Y-m.lay.diffTop)
+		if !ok {
+			return nil
+		}
+		m.clearSelection()
+		m.dSide = hit.Side
+		m.setCursor(hit.Row)
+		m.dragging = true
+		m.selAnchor, m.selHead = hit.Row, hit.Row
+	}
+	return nil
+}
+
+// drag extends the selection while the button is held, scrolling when the
+// pointer leaves the pane at the top or bottom.
+func (m *Model) drag(ev tea.Mouse) {
+	if !m.dragging || m.cur == nil || m.cur.model == nil {
+		return
+	}
+	y := ev.Y - m.lay.diffTop
+	switch {
+	case y < 0:
+		m.scroll(-1)
+		y = 0
+	case y >= m.lay.diffH:
+		m.scroll(1)
+		y = m.lay.diffH - 1
+	}
+	p := m.diffParams()
+	hit, ok := diffview.Locate(m.cur.model, p, 0, y)
+	if !ok {
+		// Past the last row: extend to it.
+		hit.Row = m.rows() - 1
+	}
+	m.dragMoved = true
+	m.selActive = true
+	m.selHead = hit.Row
+	m.dCursor = hit.Row
+	m.refreshSelection()
+}
+
+func (m *Model) release() {
+	if !m.dragging {
+		return
+	}
+	m.dragging = false
+	if !m.dragMoved {
+		m.selActive = false
+	}
+	m.dragMoved = false
+}
+
+func (m *Model) wheel(ev tea.Mouse) {
+	if m.panel != nil {
+		return
+	}
+	d := wheelStep
+	switch ev.Button {
+	case tea.MouseWheelUp:
+		d = -wheelStep
+	case tea.MouseWheelDown:
+	default:
+		return
+	}
+	switch {
+	case m.lay.inList(ev.X, ev.Y):
+		m.fScroll += d
+		m.clampAll()
+	case m.lay.inDiff(ev.X, ev.Y):
+		m.scroll(d)
+	}
+}
+
+// Host implementation.
+
+// Selection implements Host.
+func (m *Model) Selection() selection.Selection { return m.selection }
+
+// Current implements Host.
+func (m *Model) Current() (engine.Change, bool) {
+	if m.curKey == nil {
+		return engine.Change{}, false
+	}
+	return m.snap.Find(*m.curKey)
+}
+
+// Snapshot implements Host.
+func (m *Model) Snapshot() engine.Snapshot { return m.snap }
+
+// OpenPanel implements Host.
+func (m *Model) OpenPanel(id string) {
+	if p, ok := m.panels[id]; ok {
+		m.panel = p
+	}
+}
+
+// ClosePanel implements Host.
+func (m *Model) ClosePanel() { m.panel = nil }
+
+// SendSelection implements Host.
+func (m *Model) SendSelection() error { return m.sink.Send(m.selection) }
+
+var _ Host = (*Model)(nil)

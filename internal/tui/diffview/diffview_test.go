@@ -1,0 +1,253 @@
+package diffview
+
+import (
+	"fmt"
+	"strings"
+	"testing"
+
+	"github.com/charmbracelet/x/ansi"
+
+	"px0/internal/tui/diffmodel"
+	"px0/internal/tui/engine"
+	"px0/internal/tui/selection"
+	"px0/internal/tui/theme"
+)
+
+var th = theme.Mocha()
+
+func model() *diffmodel.Model {
+	return diffmodel.New(engine.FileDiff{Path: "f.go", Hunks: []engine.Hunk{{
+		OldStart: 3, NewStart: 3, Section: "func f()",
+		Rows: []engine.Row{
+			{Kind: engine.Context, OldLine: 3, NewLine: 3, Text: "keep"},
+			{Kind: engine.Del, OldLine: 4, Text: "return \"hello, \" + name"},
+			{Kind: engine.Del, OldLine: 5, Text: "gone"},
+			{Kind: engine.Add, NewLine: 4, Text: "return \"hello, dear \" + name"},
+			{Kind: engine.Context, OldLine: 6, NewLine: 5, Text: "tail\twith\ttabs"},
+		},
+	}}})
+}
+
+func plain(s string) string { return ansi.Strip(s) }
+
+func TestRenderGeometry(t *testing.T) {
+	m := model()
+	for _, unified := range []bool{false, true} {
+		for _, w := range []int{30, 61, 100, 140} {
+			rows := Render(m, Params{Unified: unified, Width: w, Height: 12, Cursor: -1}, th)
+			if len(rows) != 12 {
+				t.Fatalf("height = %d", len(rows))
+			}
+			for i, r := range rows {
+				if got := ansi.StringWidth(r); got != w {
+					t.Errorf("unified=%v w=%d row %d is %d wide: %q", unified, w, i, got, plain(r))
+				}
+			}
+		}
+	}
+}
+
+func TestRenderSideBySideContent(t *testing.T) {
+	m := model()
+	rows := Render(m, Params{Width: 80, Height: 8, Cursor: -1}, th)
+	if !strings.Contains(plain(rows[0]), "@@ -3,4 +3,3 @@ func f()") {
+		t.Errorf("header row = %q", plain(rows[0]))
+	}
+	if r := plain(rows[2]); !strings.Contains(r, "- return \"hello, \"") || !strings.Contains(r, "+ return \"hello, dear \"") || !strings.Contains(r, "│") {
+		t.Errorf("replace row = %q", r)
+	}
+	if r := plain(rows[3]); !strings.Contains(r, "gone") || strings.Count(r, "+") != 0 {
+		t.Errorf("delete-only row = %q", r)
+	}
+	if r := plain(rows[4]); !strings.Contains(r, "tail    with    tabs") {
+		t.Errorf("tabs not expanded: %q", r)
+	}
+	if strings.TrimSpace(plain(rows[7])) != "" {
+		t.Errorf("rows past the end should be blank: %q", plain(rows[7]))
+	}
+}
+
+func TestRenderUnifiedContent(t *testing.T) {
+	m := model()
+	rows := Render(m, Params{Unified: true, Width: 80, Height: 8, Cursor: -1}, th)
+	if r := plain(rows[2]); !strings.Contains(r, "4") || !strings.Contains(r, "- return") {
+		t.Errorf("del row = %q", r)
+	}
+	if r := plain(rows[4]); !strings.Contains(r, "+ return \"hello, dear") {
+		t.Errorf("add row = %q", r)
+	}
+}
+
+func TestTintsAndEmphasis(t *testing.T) {
+	m := model()
+	rows := Render(m, Params{Width: 100, Height: 4, Cursor: -1}, th)
+	addWash := "48;2;" + rgb(th.AddBg)
+	addEmph := "48;2;" + rgb(th.AddEmphBg)
+	delWash := "48;2;" + rgb(th.DelBg)
+	if !strings.Contains(rows[2], addWash) || !strings.Contains(rows[2], addEmph) {
+		t.Errorf("replace row lacks add wash+emphasis: %q", rows[2])
+	}
+	if !strings.Contains(rows[2], delWash) {
+		t.Errorf("replace row lacks delete wash")
+	}
+}
+
+func rgb(c interface{ RGBA() (r, g, b, a uint32) }) string {
+	r, g, b, _ := c.RGBA()
+	return fmt.Sprintf("%d;%d;%d", r>>8, g>>8, b>>8)
+}
+
+func TestSelectionAndCursorStyling(t *testing.T) {
+	m := model()
+	sel := "48;2;" + rgb(th.SelectBg)
+	p := Params{Width: 100, Height: 6, Cursor: 2, Sel: true, SelLo: 2, SelHi: 4, SelSide: selection.New}
+	rows := Render(m, p, th)
+	if !strings.Contains(rows[2], sel) || !strings.Contains(rows[4], sel) {
+		t.Error("selected rows lack the selection tint")
+	}
+	if strings.Contains(rows[1], sel) || strings.Contains(rows[3], sel) {
+		t.Error("unselected rows must not carry the selection tint")
+	}
+	if !strings.Contains(rows[2], "38;2;"+rgb(th.Mauve)) {
+		t.Error("cursor row's line number should be accented")
+	}
+	// Selecting the old side tints the left half only.
+	p.SelSide = selection.Old
+	rows = Render(m, p, th)
+	left, right, _ := strings.Cut(rows[2], "│")
+	if !strings.Contains(left, sel) || strings.Contains(right, sel) {
+		t.Error("old-side selection should tint only the left column")
+	}
+	// The unified view tints the whole row.
+	p.Unified = true
+	rows = Render(m, p, th)
+	if !strings.Contains(rows[2], sel) {
+		t.Error("unified selection not tinted")
+	}
+}
+
+func TestTruncationAndPadding(t *testing.T) {
+	m := diffmodel.New(engine.FileDiff{Hunks: []engine.Hunk{{OldStart: 1, NewStart: 1, Rows: []engine.Row{
+		{Kind: engine.Add, NewLine: 1, Text: strings.Repeat("x", 200)},
+		{Kind: engine.Add, NewLine: 2, Text: "日本語のテキストがここにあります、とても長い行です"},
+		{Kind: engine.Add, NewLine: 3, Text: ""},
+	}}}})
+	for _, w := range []int{20, 41, 60} {
+		for _, unified := range []bool{false, true} {
+			rows := Render(m, Params{Unified: unified, Width: w, Height: 5, Cursor: -1}, th)
+			for i, r := range rows {
+				if ansi.StringWidth(r) != w {
+					t.Errorf("w=%d unified=%v row %d width %d", w, unified, i, ansi.StringWidth(r))
+				}
+			}
+			if !strings.Contains(plain(rows[1]), "…") {
+				t.Errorf("long line not ellipsized: %q", plain(rows[1]))
+			}
+		}
+	}
+	// Absurdly narrow panes must not panic or overflow.
+	for w := 0; w < 12; w++ {
+		for _, unified := range []bool{false, true} {
+			rows := Render(m, Params{Unified: unified, Width: w, Height: 3, Cursor: -1}, th)
+			for _, r := range rows {
+				if ansi.StringWidth(r) > w {
+					t.Errorf("w=%d unified=%v overflowed: %d", w, unified, ansi.StringWidth(r))
+				}
+			}
+		}
+	}
+}
+
+func TestScroll(t *testing.T) {
+	m := model()
+	rows := Render(m, Params{Width: 80, Height: 3, Scroll: 4, Cursor: -1}, th)
+	if !strings.Contains(plain(rows[0]), "tail") {
+		t.Errorf("scrolled row = %q", plain(rows[0]))
+	}
+}
+
+func TestLocate(t *testing.T) {
+	m := model()
+	p := Params{Width: 81, Height: 10, Scroll: 1}
+	lay := LayoutFor(m, p.Width, false)
+	if lay.LeftW+1+lay.RightW != 81 {
+		t.Errorf("layout %+v does not add up", lay)
+	}
+	h, ok := Locate(m, p, 5, 0)
+	if !ok || h.Row != 1 || h.Side != selection.Old {
+		t.Errorf("left hit = %+v %v", h, ok)
+	}
+	h, ok = Locate(m, p, 70, 2)
+	if !ok || h.Row != 3 || h.Side != selection.New {
+		t.Errorf("right hit = %+v %v", h, ok)
+	}
+	if _, ok := Locate(m, p, 5, 9); ok {
+		t.Error("hit below the last row")
+	}
+	if _, ok := Locate(m, p, 5, -1); ok {
+		t.Error("hit above the pane")
+	}
+	// Unified: the side follows the row kind.
+	p.Unified = true
+	if h, _ := Locate(m, p, 5, 1); h.Side != selection.Old { // row 2 = first deletion
+		t.Errorf("unified deletion side = %v", h.Side)
+	}
+	if h, _ := Locate(m, p, 5, 3); h.Side != selection.New { // row 4 = addition
+		t.Errorf("unified addition side = %v", h.Side)
+	}
+	if h, _ := Locate(m, p, 5, -0); h.Side != selection.New { // row 1 = context
+		t.Errorf("unified context side = %v", h.Side)
+	}
+	p.Scroll = 0
+	if h, _ := Locate(m, p, 5, 0); h.Row != 0 || h.Side != selection.New { // header
+		t.Errorf("unified header hit = %+v", h)
+	}
+}
+
+func TestExtract(t *testing.T) {
+	m := model()
+	// Side-by-side, new side across the whole hunk: header skipped, blank halves skipped.
+	got := Extract(m, false, 0, 5, selection.New)
+	if got.Path != "f.go" || got.Side != selection.New || got.StartLine != 3 || got.EndLine != 5 || got.Lines() != 3 {
+		t.Errorf("new = %+v", got)
+	}
+	if got.Text != "keep\nreturn \"hello, dear \" + name\ntail    with    tabs" {
+		t.Errorf("new text = %q", got.Text)
+	}
+	old := Extract(m, false, 3, 2, selection.Old) // reversed range
+	if old.StartLine != 4 || old.EndLine != 5 || old.Text != "return \"hello, \" + name\ngone" {
+		t.Errorf("old = %+v", old)
+	}
+	uni := Extract(m, true, 0, 10, selection.New)
+	if uni.StartLine != 3 || uni.EndLine != 5 || strings.Count(uni.Text, "\n") != 2 {
+		t.Errorf("unified new = %+v", uni)
+	}
+	uniOld := Extract(m, true, 0, 10, selection.Old)
+	if uniOld.StartLine != 3 || uniOld.EndLine != 6 || strings.Count(uniOld.Text, "\n") != 3 {
+		t.Errorf("unified old = %+v", uniOld)
+	}
+	if e := Extract(m, false, 0, 0, selection.New); !e.Empty() {
+		t.Errorf("header-only selection should be empty: %+v", e)
+	}
+	if e := Extract(m, false, 3, 3, selection.New); e.Text != "" && e.Lines() != 1 {
+		t.Errorf("delete-only row on new side = %+v", e)
+	}
+}
+
+func BenchmarkRender(b *testing.B) {
+	var rows []engine.Row
+	for i := 1; i <= 50000; i++ {
+		if i%5 == 0 {
+			rows = append(rows, engine.Row{Kind: engine.Del, OldLine: i, Text: "old line with some content here"},
+				engine.Row{Kind: engine.Add, NewLine: i, Text: "new line with other content here"})
+		} else {
+			rows = append(rows, engine.Row{Kind: engine.Context, OldLine: i, NewLine: i, Text: "context line of ordinary code"})
+		}
+	}
+	m := diffmodel.New(engine.FileDiff{Path: "big.go", Hunks: []engine.Hunk{{OldStart: 1, NewStart: 1, Rows: rows}}})
+	p := Params{Width: 160, Height: 50, Scroll: 20000, Cursor: 20010}
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		Render(m, p, th)
+	}
+}

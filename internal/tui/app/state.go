@@ -1,0 +1,292 @@
+package app
+
+import (
+	"reflect"
+
+	tea "charm.land/bubbletea/v2"
+
+	"px0/internal/tui/diffmodel"
+	"px0/internal/tui/diffview"
+	"px0/internal/tui/engine"
+	"px0/internal/tui/filelist"
+	"px0/internal/tui/selection"
+)
+
+// listHeight is the file list's visible rows.
+func (m *Model) listHeight() int { return m.lay.bodyH }
+
+// applySnapshot installs a new change list. The open file stays open while it
+// is still listed; if it vanished (committed, reverted) the nearest file opens
+// instead; with nothing open yet the first file opens.
+func (m *Model) applySnapshot(s engine.Snapshot) tea.Cmd {
+	m.snap = s
+	m.items = filelist.Items(s)
+
+	if m.curKey != nil {
+		if i := filelist.Index(m.items, *m.curKey); i >= 0 {
+			m.cursor = i
+			m.fScroll = filelist.EnsureVisible(m.items, m.fScroll, i, m.listHeight())
+			return m.loadDiff(*m.curKey)
+		}
+	}
+	// The open file is gone, or nothing was open.
+	at := m.cursor
+	if m.curKey == nil {
+		at = 0
+	}
+	i := filelist.Nearest(m.items, max(at, 0))
+	if i < 0 {
+		m.curKey, m.cur, m.cursor = nil, nil, -1
+		m.fScroll = 0
+		m.clearSelection()
+		return nil
+	}
+	return m.open(i)
+}
+
+// open selects the file at item index i and asks for its diff.
+func (m *Model) open(i int) tea.Cmd {
+	m.cursor = i
+	m.fScroll = filelist.EnsureVisible(m.items, m.fScroll, i, m.listHeight())
+	k := m.items[i].Change.Key()
+	if m.curKey != nil && *m.curKey == k {
+		return m.loadDiff(k)
+	}
+	m.curKey = &k
+	m.cur = nil
+	m.dScroll, m.dCursor = 0, 0
+	m.clearSelection()
+	return m.loadDiff(k)
+}
+
+// applyDiff installs a loaded diff if it is still the one wanted, and only
+// disturbs the view when its content actually changed.
+func (m *Model) applyDiff(d diffMsg) {
+	if m.curKey == nil || *m.curKey != d.key {
+		return // a stale answer for a file no longer open
+	}
+	if m.cur != nil && m.cur.key == d.key && m.cur.err == nil && d.err == nil && reflect.DeepEqual(m.cur.raw, d.fd) {
+		return
+	}
+	l := &loaded{key: d.key, raw: d.fd, err: d.err}
+	if d.err == nil {
+		l.model = diffmodel.New(d.fd)
+		for _, h := range d.fd.Hunks {
+			for _, r := range h.Rows {
+				switch r.Kind {
+				case engine.Add:
+					l.add++
+				case engine.Del:
+					l.del++
+				}
+			}
+		}
+	}
+	m.cur = l
+	m.clearSelection()
+	m.syncMode()
+	m.clampAll()
+}
+
+// rows is the open diff's row count in the mode being drawn.
+func (m *Model) rows() int {
+	if m.cur == nil || m.cur.model == nil {
+		return 0
+	}
+	return m.cur.model.Rows(m.effUni)
+}
+
+// wantUnified is the mode that should be drawn: the reviewer's choice, forced
+// to unified when the pane is too narrow for two readable columns.
+func (m *Model) wantUnified() bool {
+	return m.unified || m.lay.diffW < diffview.MinSideBySide
+}
+
+// syncMode switches the drawn mode if it should change, translating the
+// cursor and scroll so the reviewer stays on the same line.
+func (m *Model) syncMode() {
+	want := m.wantUnified()
+	if want == m.effUni {
+		return
+	}
+	if m.cur != nil && m.cur.model != nil {
+		line, old := m.lineAt(m.dCursor)
+		topLine, topOld := m.lineAt(m.dScroll)
+		m.effUni = want
+		m.dCursor = m.rowOf(line, old)
+		m.dScroll = m.rowOf(topLine, topOld)
+	} else {
+		m.effUni = want
+	}
+	m.clearSelection()
+}
+
+// lineAt names the source line a row stands for: its new-side line, or its
+// old-side line (old = true) for a deletion.
+func (m *Model) lineAt(row int) (line int, old bool) {
+	mod := m.cur.model
+	// Headers have no line; look forward to the first row that has one.
+	for i := row; i < mod.Rows(m.effUni); i++ {
+		if m.effUni {
+			r := mod.Uni[i]
+			if r.NewLine > 0 {
+				return r.NewLine, false
+			}
+			if r.OldLine > 0 {
+				return r.OldLine, true
+			}
+			continue
+		}
+		r := mod.Side[i]
+		if r.Right.Present && r.Right.Line > 0 {
+			return r.Right.Line, false
+		}
+		if r.Left.Present && r.Left.Line > 0 {
+			return r.Left.Line, true
+		}
+	}
+	return 0, false
+}
+
+// rowOf finds the row showing the given line in the mode now drawn.
+func (m *Model) rowOf(line int, old bool) int {
+	mod := m.cur.model
+	if line == 0 {
+		return 0
+	}
+	for i := 0; i < mod.Rows(m.effUni); i++ {
+		var l int
+		if m.effUni {
+			r := mod.Uni[i]
+			l = r.NewLine
+			if old {
+				l = r.OldLine
+			}
+		} else {
+			r := mod.Side[i]
+			c := r.Right
+			if old {
+				c = r.Left
+			}
+			if c.Present {
+				l = c.Line
+			}
+		}
+		if l == line {
+			return i
+		}
+	}
+	return 0
+}
+
+// clampAll keeps scroll and cursor inside their ranges after anything resized.
+func (m *Model) clampAll() {
+	n := m.rows()
+	m.dCursor = min(max(m.dCursor, 0), max(n-1, 0))
+	m.dScroll = min(max(m.dScroll, 0), max(n-m.lay.diffH, 0))
+	m.fScroll = min(max(m.fScroll, 0), max(len(m.items)-m.listHeight(), 0))
+}
+
+// moveCursor moves the diff cursor by delta rows, scrolling to keep it in
+// view and extending the selection when one is being made.
+func (m *Model) moveCursor(delta int) {
+	m.setCursor(m.dCursor + delta)
+}
+
+func (m *Model) setCursor(row int) {
+	n := m.rows()
+	if n == 0 {
+		return
+	}
+	m.dCursor = min(max(row, 0), n-1)
+	switch {
+	case m.dCursor < m.dScroll:
+		m.dScroll = m.dCursor
+	case m.dCursor >= m.dScroll+m.lay.diffH:
+		m.dScroll = m.dCursor - m.lay.diffH + 1
+	}
+	m.clampAll()
+	if m.selActive {
+		m.selHead = m.dCursor
+		m.refreshSelection()
+	}
+}
+
+// scroll moves the viewport without moving the cursor.
+func (m *Model) scroll(delta int) {
+	m.dScroll += delta
+	m.clampAll()
+}
+
+// sideAtCursor is the column the keyboard cursor is on. In the unified view
+// it follows the row: deletions are old, everything else new.
+func (m *Model) sideAtCursor() selection.Side {
+	if m.effUni && m.cur != nil && m.cur.model != nil && m.dCursor < len(m.cur.model.Uni) {
+		r := m.cur.model.Uni[m.dCursor]
+		if r.Header == "" && r.NewLine == 0 {
+			return selection.Old
+		}
+		return selection.New
+	}
+	return m.dSide
+}
+
+func (m *Model) startSelection() {
+	m.selActive = true
+	m.selAnchor, m.selHead = m.dCursor, m.dCursor
+	m.dSide = m.sideAtCursor()
+	m.refreshSelection()
+}
+
+func (m *Model) clearSelection() {
+	m.selActive, m.dragging, m.dragMoved = false, false, false
+	m.selection = selection.Selection{}
+}
+
+// refreshSelection recomputes the Selection value from the row range.
+func (m *Model) refreshSelection() {
+	if !m.selActive || m.cur == nil || m.cur.model == nil {
+		m.selection = selection.Selection{}
+		return
+	}
+	m.selection = diffview.Extract(m.cur.model, m.effUni, m.selAnchor, m.selHead, m.dSide)
+}
+
+// hunkJump moves the cursor to the next (dir > 0) or previous hunk header.
+func (m *Model) hunkJump(dir int) {
+	if m.cur == nil || m.cur.model == nil {
+		return
+	}
+	hunks := m.cur.model.Hunks(m.effUni)
+	if dir > 0 {
+		for _, h := range hunks {
+			if h > m.dCursor {
+				m.setCursor(h)
+				return
+			}
+		}
+		return
+	}
+	for i := len(hunks) - 1; i >= 0; i-- {
+		if hunks[i] < m.dCursor {
+			m.setCursor(hunks[i])
+			return
+		}
+	}
+}
+
+// stepFile opens the file delta positions from the open one.
+func (m *Model) stepFile(delta int) tea.Cmd {
+	if len(m.items) == 0 {
+		return nil
+	}
+	from := m.cursor
+	if from < 0 {
+		from = filelist.First(m.items)
+	}
+	i := filelist.Move(m.items, from, delta)
+	if i == m.cursor && m.curKey != nil {
+		return nil
+	}
+	return m.open(i)
+}

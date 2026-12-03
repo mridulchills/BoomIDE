@@ -1,0 +1,150 @@
+package main
+
+import (
+	"context"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"px0/internal/tui/engine"
+)
+
+func tuiRepo(t *testing.T) string {
+	t.Helper()
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	git := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-C", dir, "-c", "user.email=t@t", "-c", "user.name=t"}, args...)...)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	write := func(name, body string) {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	git("init", "-q")
+	write("a.txt", "one\ntwo\nthree\n")
+	write("b.txt", "keep\n")
+	git("add", "-A")
+	git("commit", "-q", "-m", "init")
+	write("a.txt", "one\nTWO\nthree\nfour\n")
+	write("b.txt", "keep\nmore\n")
+	git("add", "b.txt")
+	write("fresh.txt", "brand new\n")
+	return dir
+}
+
+// TestTUIEngineOverHTTP drives the real engine through the terminal UI's HTTP
+// client: the same path `px0 tui` takes.
+func TestTUIEngineOverHTTP(t *testing.T) {
+	root := tuiRepo(t)
+	base, stop, err := startTUIEngine(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stop()
+	c := engine.NewHTTP(base, nil)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+
+	ch, err := c.Subscribe(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The engine scans in the background and announces the changes on the stream.
+	var snap engine.Snapshot
+	for snap = range ch {
+		if len(snap.Changes) > 0 {
+			break
+		}
+	}
+	got := map[engine.Key]string{}
+	for _, ch := range snap.Changes {
+		got[ch.Key()] = ch.Status
+	}
+	for k, st := range map[engine.Key]string{
+		{Path: "b.txt", Group: engine.Staged}:        "M",
+		{Path: "a.txt", Group: engine.Unstaged}:      "M",
+		{Path: "fresh.txt", Group: engine.Untracked}: "U",
+	} {
+		if got[k] != st {
+			t.Errorf("change %v = %q, want %q (all: %v)", k, got[k], st, got)
+		}
+	}
+	if snap.Branch == "" {
+		t.Error("branch missing from the snapshot")
+	}
+
+	meta, err := c.Meta(ctx)
+	if err != nil || !meta.Git || meta.Name != filepath.Base(root) {
+		t.Errorf("meta = %+v, %v", meta, err)
+	}
+	if s, err := c.Changes(ctx); err != nil || len(s.Changes) != len(snap.Changes) {
+		t.Errorf("Changes = %+v, %v", s, err)
+	}
+
+	fd, err := c.Diff(ctx, "a.txt", engine.Unstaged)
+	if err != nil || len(fd.Hunks) != 1 {
+		t.Fatalf("diff = %+v, %v", fd, err)
+	}
+	var adds, dels int
+	for _, r := range fd.Hunks[0].Rows {
+		switch r.Kind {
+		case engine.Add:
+			adds++
+		case engine.Del:
+			dels++
+		}
+	}
+	if adds != 2 || dels != 1 {
+		t.Errorf("a.txt diff has +%d -%d, want +2 -1", adds, dels)
+	}
+	fresh, err := c.Diff(ctx, "fresh.txt", engine.Untracked)
+	if err != nil || len(fresh.Hunks) != 1 || fresh.Hunks[0].Rows[0].Text != "brand new" {
+		t.Errorf("untracked diff = %+v, %v", fresh, err)
+	}
+
+	// The stream reports a change made after startup.
+	if err := os.WriteFile(filepath.Join(root, "later.txt"), []byte("x\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for s := range ch {
+		if _, ok := s.Find(engine.Key{Path: "later.txt", Group: engine.Untracked}); ok {
+			return
+		}
+	}
+	t.Fatal("stream closed before reporting the new file")
+}
+
+func TestStartTUIEngineStops(t *testing.T) {
+	base, stop, err := startTUIEngine(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := engine.NewHTTP(base, nil)
+	if _, err := c.Meta(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	stop()
+	if _, err := c.Meta(context.Background()); err == nil {
+		t.Error("engine still answering after stop")
+	}
+}
+
+func BenchmarkStartTUIEngine(b *testing.B) {
+	root := b.TempDir()
+	for i := 0; i < b.N; i++ {
+		_, stop, err := startTUIEngine(root)
+		if err != nil {
+			b.Fatal(err)
+		}
+		stop()
+	}
+}

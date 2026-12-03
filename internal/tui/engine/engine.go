@@ -1,0 +1,149 @@
+// Package engine is the terminal UI's only window onto the px0 engine.
+//
+// The UI depends on the Client interface, never on the engine's internals:
+// the production implementation (HTTP) speaks px0's existing JSON API, and
+// tests use Fake. Everything here is plain data so views stay pure.
+package engine
+
+import (
+	"context"
+	"sort"
+)
+
+// Group says where in the git workflow a change currently sits.
+type Group int
+
+// The groups, in the order the file list shows them.
+const (
+	Staged Group = iota
+	Unstaged
+	Untracked
+)
+
+// Groups lists every group in display order.
+var Groups = []Group{Staged, Unstaged, Untracked}
+
+// String returns the group's heading.
+func (g Group) String() string {
+	switch g {
+	case Staged:
+		return "Staged"
+	case Unstaged:
+		return "Unstaged"
+	case Untracked:
+		return "Untracked"
+	}
+	return "Unknown"
+}
+
+// Change is one changed file in one group. A file that was staged and then
+// edited again appears twice: once Staged, once Unstaged.
+type Change struct {
+	Path   string
+	Group  Group
+	Status string // single letter: M A D R C U !
+}
+
+// Key identifies a change across snapshots.
+type Key struct {
+	Path  string
+	Group Group
+}
+
+// Key returns the change's identity.
+func (c Change) Key() Key { return Key{c.Path, c.Group} }
+
+// Snapshot is the repository's change list at one moment.
+type Snapshot struct {
+	Git     bool // false when the directory is not inside a git repository
+	Branch  string
+	Ahead   int
+	Behind  int
+	Changes []Change // ordered by group, then path
+}
+
+// Count returns how many changes sit in group g.
+func (s Snapshot) Count(g Group) int {
+	n := 0
+	for _, c := range s.Changes {
+		if c.Group == g {
+			n++
+		}
+	}
+	return n
+}
+
+// Find returns the change with the given key.
+func (s Snapshot) Find(k Key) (Change, bool) {
+	for _, c := range s.Changes {
+		if c.Key() == k {
+			return c, true
+		}
+	}
+	return Change{}, false
+}
+
+// SortChanges orders changes by group, then path.
+func SortChanges(cs []Change) {
+	sort.SliceStable(cs, func(i, j int) bool {
+		if cs[i].Group != cs[j].Group {
+			return cs[i].Group < cs[j].Group
+		}
+		return cs[i].Path < cs[j].Path
+	})
+}
+
+// RowKind says how a diff row relates to the two versions of a file.
+type RowKind int
+
+// The row kinds.
+const (
+	Context RowKind = iota
+	Add
+	Del
+)
+
+// Row is one line of a diff.
+type Row struct {
+	Kind    RowKind
+	OldLine int // 0 when the row has no old-side line
+	NewLine int // 0 when the row has no new-side line
+	Text    string
+}
+
+// Hunk is a run of rows that share a header.
+type Hunk struct {
+	OldStart int
+	NewStart int
+	Section  string // text after the second @@, usually the enclosing function
+	Rows     []Row
+}
+
+// FileDiff is one file's changes against HEAD.
+type FileDiff struct {
+	Path   string
+	Binary bool
+	Hunks  []Hunk
+}
+
+// Meta describes the workspace the engine serves.
+type Meta struct {
+	Name  string
+	Root  string
+	Git   bool
+	Ready bool // false while the engine is still scanning the workspace
+}
+
+// Client is everything the UI needs from the engine.
+type Client interface {
+	// Meta describes the workspace.
+	Meta(ctx context.Context) (Meta, error)
+	// Changes returns the current change list.
+	Changes(ctx context.Context) (Snapshot, error)
+	// Diff returns one file's diff against HEAD. Untracked files come back as
+	// all-added.
+	Diff(ctx context.Context, path string, group Group) (FileDiff, error)
+	// Subscribe streams a snapshot now and again after every change until ctx
+	// ends, when the channel is closed. Implementations reconnect on their own.
+	Subscribe(ctx context.Context) (<-chan Snapshot, error)
+}
