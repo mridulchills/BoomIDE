@@ -108,9 +108,10 @@ selected code plus a comment into that agent's prompt.
 
 In `px0 tui`, `R` lists the repository's open GitHub pull requests (Enter opens
 one), or pass a pull request URL to open it directly. In a pull request:
-`c` comments on the selected lines, `A` approves, `X` requests changes, `M`
-merges after a confirmation, and `f` sends a review comment to the coding
-agent. Comments you write are drafts until you approve or request changes.
+`c` comments on the selected lines, `C` lists the review comments and your
+drafts (`d` deletes a draft), `A` approves, `X` requests changes, `M` merges
+after a confirmation, and `f` sends a review comment to the coding agent.
+Comments you write are drafts until you approve or request changes.
 
 With no target, px0 serves the [review workbench](docs/features/workbench.md)
 instead, which runs each directory or PR you open as its own px0 under

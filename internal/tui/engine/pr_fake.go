@@ -13,6 +13,7 @@ type FakePR struct {
 	mu sync.Mutex
 
 	Summaries []PRSummary
+	More      bool // List says there are older pull requests than Summaries
 	PR        PRInfo
 	ForgeInfo PRForge
 	Existing  []PRComment
@@ -44,11 +45,11 @@ type MergeCall struct {
 func (f *FakePR) note(name string) { f.Calls = append(f.Calls, name) }
 
 // List implements PRAPI.
-func (f *FakePR) List(context.Context) ([]PRSummary, error) {
+func (f *FakePR) List(context.Context) (PRList, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.note("List")
-	return append([]PRSummary(nil), f.Summaries...), f.ListErr
+	return PRList{PRs: append([]PRSummary(nil), f.Summaries...), More: f.More}, f.ListErr
 }
 
 // Info implements PRAPI.

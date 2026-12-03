@@ -19,6 +19,13 @@ type PRSummary struct {
 	Review string
 }
 
+// PRList is the repository's open pull requests, newest first. It holds only
+// the newest page; More says GitHub has older ones that are not in it.
+type PRList struct {
+	PRs  []PRSummary
+	More bool
+}
+
 // PRInfo describes the pull request a review session has open.
 type PRInfo struct {
 	Number      int
@@ -98,8 +105,8 @@ type PRMergeStatus struct {
 // session. List works on any engine; the rest need an engine that has a
 // pull request open.
 type PRAPI interface {
-	// List returns the repository's open pull requests, newest first.
-	List(ctx context.Context) ([]PRSummary, error)
+	// List returns the newest of the repository's open pull requests.
+	List(ctx context.Context) (PRList, error)
 	// Info describes the open pull request.
 	Info(ctx context.Context) (PRInfo, error)
 	// Forge says how the engine authenticates to the forge.

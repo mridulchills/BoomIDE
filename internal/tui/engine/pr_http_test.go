@@ -22,7 +22,7 @@ func prServer(t *testing.T, mux *http.ServeMux) *PRHTTP {
 func TestPRHTTPReads(t *testing.T) {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/api/tui/pr/list", func(w http.ResponseWriter, r *http.Request) {
-		fmt.Fprint(w, `{"prs":[{"number":7,"title":"Fix it","author":"ann","url":"https://github.com/o/r/pull/7","draft":true,"review":"approved"}]}`)
+		fmt.Fprint(w, `{"prs":[{"number":7,"title":"Fix it","author":"ann","url":"https://github.com/o/r/pull/7","draft":true,"review":"approved"}],"more":true}`)
 	})
 	mux.HandleFunc("/api/pr/meta", func(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprint(w, `{"number":7,"title":"Fix it","author":"ann","base":"main","head":"fix","state":"open","merged":false,
@@ -47,9 +47,9 @@ func TestPRHTTPReads(t *testing.T) {
 	c := prServer(t, mux)
 	ctx := context.Background()
 
-	prs, err := c.List(ctx)
-	if err != nil || len(prs) != 1 || prs[0] != (PRSummary{7, "Fix it", "ann", "https://github.com/o/r/pull/7", true, "approved"}) {
-		t.Fatalf("List = %+v, %v", prs, err)
+	list, err := c.List(ctx)
+	if err != nil || len(list.PRs) != 1 || list.PRs[0] != (PRSummary{7, "Fix it", "ann", "https://github.com/o/r/pull/7", true, "approved"}) || !list.More {
+		t.Fatalf("List = %+v, %v", list, err)
 	}
 	info, err := c.Info(ctx)
 	want := PRInfo{Number: 7, Title: "Fix it", Author: "ann", URL: "u", Base: "main", Head: "fix", HeadSHA: "abc",
@@ -205,9 +205,9 @@ func TestPRHTTPErrors(t *testing.T) {
 
 func TestFakePR(t *testing.T) {
 	ctx := context.Background()
-	f := &FakePR{Summaries: []PRSummary{{Number: 1}}, PR: PRInfo{Number: 1}, ForgeInfo: PRForge{Label: "GitHub"},
+	f := &FakePR{Summaries: []PRSummary{{Number: 1}}, More: true, PR: PRInfo{Number: 1}, ForgeInfo: PRForge{Label: "GitHub"},
 		Existing: []PRComment{{ID: 3}}, Status: PRMergeStatus{State: "clean"}}
-	if s, _ := f.List(ctx); len(s) != 1 {
+	if s, _ := f.List(ctx); len(s.PRs) != 1 || !s.More {
 		t.Error("List")
 	}
 	if i, _ := f.Info(ctx); i.Number != 1 {

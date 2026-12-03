@@ -65,9 +65,10 @@ func (o tuiPROpener) Open(ctx context.Context, rawURL string, progress func(stri
 	}, nil
 }
 
-// prListQuery asks GitHub for a repository's open pull requests with their
-// review decision, which the REST list does not carry.
-const prListQuery = `query($o:String!,$r:String!){repository(owner:$o,name:$r){pullRequests(states:OPEN,first:50,orderBy:{field:CREATED_AT,direction:DESC}){nodes{number title url isDraft reviewDecision author{login}}}}}`
+// prListQuery asks GitHub for a repository's newest open pull requests with
+// their review decision, which the REST list does not carry, and whether there
+// are older ones.
+const prListQuery = `query($o:String!,$r:String!){repository(owner:$o,name:$r){pullRequests(states:OPEN,first:50,orderBy:{field:CREATED_AT,direction:DESC}){pageInfo{hasNextPage} nodes{number title url isDraft reviewDecision author{login}}}}}`
 
 // tuiPRSummary is one open pull request in the list reply.
 type tuiPRSummary struct {
@@ -116,31 +117,35 @@ func (s *Server) handleTUIPRList(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
 	defer cancel()
-	prs, err := listOpenPRs(ctx, owner, repo, token)
+	prs, more, err := listOpenPRs(ctx, owner, repo, token)
 	if err != nil {
 		fail(w, http.StatusBadGateway, err.Error())
 		return
 	}
-	writeJSON(w, map[string]any{"prs": prs})
+	writeJSON(w, map[string]any{"prs": prs, "more": more})
 }
 
-// listOpenPRs reads the newest open pull requests of owner/repo.
-func listOpenPRs(ctx context.Context, owner, repo, token string) ([]tuiPRSummary, error) {
+// listOpenPRs reads the newest open pull requests of owner/repo. more says
+// GitHub has older open pull requests than the ones returned.
+func listOpenPRs(ctx context.Context, owner, repo, token string) (prs []tuiPRSummary, more bool, err error) {
 	resp, err := githubRequest(ctx, http.MethodPost, "/graphql", token, map[string]any{
 		"query": prListQuery, "variables": map[string]string{"o": owner, "r": repo},
 	})
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	defer resp.Body.Close()
 	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("github: list pull requests: %s: %s", resp.Status, strings.TrimSpace(string(raw)))
+		return nil, false, fmt.Errorf("github: list pull requests: %s: %s", resp.Status, strings.TrimSpace(string(raw)))
 	}
 	var r struct {
 		Data struct {
 			Repository *struct {
 				PullRequests struct {
+					PageInfo struct {
+						HasNextPage bool `json:"hasNextPage"`
+					} `json:"pageInfo"`
 					Nodes []struct {
 						Number         int    `json:"number"`
 						Title          string `json:"title"`
@@ -159,13 +164,13 @@ func listOpenPRs(ctx context.Context, owner, repo, token string) ([]tuiPRSummary
 		} `json:"errors"`
 	}
 	if err := json.Unmarshal(raw, &r); err != nil {
-		return nil, fmt.Errorf("github: list pull requests: %w", err)
+		return nil, false, fmt.Errorf("github: list pull requests: %w", err)
 	}
 	if len(r.Errors) > 0 {
-		return nil, fmt.Errorf("github: list pull requests: %s", r.Errors[0].Message)
+		return nil, false, fmt.Errorf("github: list pull requests: %s", r.Errors[0].Message)
 	}
 	if r.Data.Repository == nil {
-		return nil, fmt.Errorf("github: repository %s/%s not found (or the token cannot see it)", owner, repo)
+		return nil, false, fmt.Errorf("github: repository %s/%s not found (or the token cannot see it)", owner, repo)
 	}
 	out := []tuiPRSummary{}
 	for _, n := range r.Data.Repository.PullRequests.Nodes {
@@ -176,5 +181,5 @@ func listOpenPRs(ctx context.Context, owner, repo, token string) ([]tuiPRSummary
 		}
 		out = append(out, s)
 	}
-	return out, nil
+	return out, r.Data.Repository.PullRequests.PageInfo.HasNextPage, nil
 }

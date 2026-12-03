@@ -3,6 +3,7 @@ package prreview
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -17,7 +18,7 @@ func TestListAndOpenPullRequest(t *testing.T) {
 
 	h.key("R")
 	h.wantScreen("Open pull requests", "#7", "Add A", "ann", "✓ approved", "Wip thing", "draft", "✗ changes", "Needs work")
-	h.wantNoScreen("Local changes (leave")
+	h.wantNoScreen("Local changes (leave", "showing newest")
 	h.key("esc")
 	h.wantNoScreen("Open pull requests")
 
@@ -67,6 +68,22 @@ func TestListShowsProgressText(t *testing.T) {
 }
 
 func (h *harness) rvProgress(s string) { h.rv.list.progress.set(s) }
+
+func TestListSaysWhenGitHubHasMore(t *testing.T) {
+	w := newWorld()
+	w.localAPI.Summaries = nil
+	for i := 100; i > 50; i-- {
+		w.localAPI.Summaries = append(w.localAPI.Summaries, engine.PRSummary{Number: i, Title: fmt.Sprintf("pr %d", i), URL: fmt.Sprintf("u%d", i)})
+	}
+	w.localAPI.More = true
+	h := newHarness(t, w)
+	h.key("R")
+	h.wantScreen("showing newest 50 open PRs", "#100", "pr 100")
+	for range 49 {
+		h.key("j")
+	}
+	h.wantScreen("showing newest 50 open PRs", "#51", "pr 51")
+}
 
 func TestOpenFailureStaysInList(t *testing.T) {
 	w := newWorld()
@@ -414,11 +431,43 @@ func TestFixNeedsTheAgentIntegration(t *testing.T) {
 	h.wantNoScreen("Review comments on")
 }
 
+func TestCommentsPanelOpensWithoutTheAgent(t *testing.T) {
+	w := newWorld()
+	h := newHarness(t, w)
+	h.key("C")
+	h.wantScreen("not reviewing a pull request")
+	h.wantNoScreen("Review comments on")
+
+	h.openPR()
+	a := h.rv.active()
+	if _, err := a.store.addDraft(context.Background(), engine.PRDraft{Path: "a.go", Line: 3, Body: "my draft"}); err != nil {
+		t.Fatal(err)
+	}
+	// The real Model has no SendToAgent, yet C lists the comments and drafts.
+	h.key("C")
+	h.wantScreen("Review comments on #7", "a.go:2", "@bob", "why not return an error?", "a.go:3", "draft", "my draft", "d delete draft")
+	h.wantNoScreen("send to agent")
+
+	// Enter cannot hand a comment off without the agent; nothing is read or sent.
+	h.key("enter")
+	h.wantScreen("Review comments on #7", "agent integration not available")
+
+	// d deletes the draft.
+	h.key("j", "d")
+	h.wantScreen("Draft deleted")
+	if _, drafts := a.store.counts(); drafts != 0 {
+		t.Errorf("drafts = %d", drafts)
+	}
+	h.wantNoScreen("my draft")
+	h.key("esc")
+	h.wantNoScreen("Review comments on")
+}
+
 func TestHelpListsTheKeys(t *testing.T) {
 	h := newHarness(t, newWorld())
 	h.key("?")
-	h.wantScreen("pull requests: list open ones", "PR: approve", "PR: request changes", "PR: merge", "PR: fix a review comment")
-	for _, k := range []string{"R", "c", "A", "X", "M", "f"} {
+	h.wantScreen("pull requests: list open ones", "PR: approve", "PR: request changes", "PR: merge", "PR: review comments and drafts", "PR: fix a review comment")
+	for _, k := range []string{"R", "c", "A", "X", "M", "C", "f"} {
 		found := false
 		for _, sec := range h.rv.keys.Help(keymap.Global, keymap.Diff) {
 			for _, b := range sec.Bindings {

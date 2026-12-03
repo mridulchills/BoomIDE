@@ -407,7 +407,7 @@ func TestExtendKeepsWhatIsThere(t *testing.T) {
 	if cfg.Keys == nil || cfg.Actions["other"] == nil {
 		t.Fatal("Extend must keep existing actions and create the keys")
 	}
-	for _, a := range []keymap.Action{ActList, ActComment, ActApprove, ActRequestChanges, ActMerge, ActFix} {
+	for _, a := range []keymap.Action{ActList, ActComment, ActApprove, ActRequestChanges, ActMerge, ActComments, ActFix} {
 		if cfg.Actions[a] == nil {
 			t.Errorf("action %s is not registered", a)
 		}
@@ -421,7 +421,7 @@ func TestExtendKeepsWhatIsThere(t *testing.T) {
 			t.Errorf("panel %s is not registered", id)
 		}
 	}
-	for key, want := range map[string]keymap.Action{"R": ActList, "A": ActApprove, "X": ActRequestChanges, "M": ActMerge, "f": ActFix} {
+	for key, want := range map[string]keymap.Action{"R": ActList, "A": ActApprove, "X": ActRequestChanges, "M": ActMerge, "C": ActComments, "f": ActFix} {
 		if got, _ := cfg.Keys.Lookup(keymap.Files, key); got != want {
 			t.Errorf("%s in the file list = %q, want %q", key, got, want)
 		}
@@ -573,16 +573,16 @@ func TestCommentsPanelDraftsAndNavigation(t *testing.T) {
 	p := h.rv.comments
 
 	// The cursor starts on the comment under the selected lines.
-	p.start(a, "a.go", selection.Selection{Path: "a.go", StartLine: 3, EndLine: 4})
+	p.start(a, "a.go", selection.Selection{Path: "a.go", StartLine: 3, EndLine: 4}, true)
 	if p.items[p.cursor].body != "my draft" {
 		t.Errorf("cursor on %+v", p.items[p.cursor])
 	}
 	// Else on the first comment of the open file.
-	p.start(a, "b.go", selection.Selection{})
+	p.start(a, "b.go", selection.Selection{}, true)
 	if p.items[p.cursor].path != "b.go" {
 		t.Errorf("cursor on %+v", p.items[p.cursor])
 	}
-	p.start(a, "a.go", selection.Selection{})
+	p.start(a, "a.go", selection.Selection{}, true)
 	if p.cursor != 0 {
 		t.Errorf("cursor = %d", p.cursor)
 	}
@@ -661,7 +661,7 @@ func TestCommentsPanelScrollsLongLists(t *testing.T) {
 		a.store.posted = append(a.store.posted, engine.PRComment{ID: int64(i), Path: "f.go", Line: i, Author: "a", Body: fmt.Sprintf("comment %d", i)})
 	}
 	p := &commentsPanel{r: New(Config{})}
-	p.start(a, "f.go", selection.Selection{})
+	p.start(a, "f.go", selection.Selection{}, true)
 	host := &agentHost{}
 	for range 30 {
 		p.Update(keyMsg("j"), host)

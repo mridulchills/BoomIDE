@@ -103,7 +103,7 @@ func workspaceWithRemote(t *testing.T, remote string) string {
 	return dir
 }
 
-const graphQLReply = `{"data":{"repository":{"pullRequests":{"nodes":[
+const graphQLReply = `{"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":false},"nodes":[
  {"number":7,"title":"Add feature","url":"https://github.com/o/r/pull/7","isDraft":false,"reviewDecision":"CHANGES_REQUESTED","author":{"login":"ann"}},
  {"number":8,"title":"Ghost","url":"https://github.com/o/r/pull/8","isDraft":true,"reviewDecision":null,"author":null}]}}}}`
 
@@ -125,7 +125,7 @@ func TestTUIPRListEndpoint(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 
-	prs, err := api.List(ctx)
+	list, err := api.List(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -133,8 +133,8 @@ func TestTUIPRListEndpoint(t *testing.T) {
 		{Number: 7, Title: "Add feature", Author: "ann", URL: "https://github.com/o/r/pull/7", Review: "changes requested"},
 		{Number: 8, Title: "Ghost", URL: "https://github.com/o/r/pull/8", Draft: true},
 	}
-	if len(prs) != 2 || prs[0] != want[0] || prs[1] != want[1] {
-		t.Fatalf("prs = %+v", prs)
+	if prs := list.PRs; len(prs) != 2 || prs[0] != want[0] || prs[1] != want[1] || list.More {
+		t.Fatalf("list = %+v", list)
 	}
 	if got := stub.auth["POST /graphql"]; got != "Bearer tok" {
 		t.Errorf("authorization = %q", got)
@@ -144,6 +144,16 @@ func TestTUIPRListEndpoint(t *testing.T) {
 	}
 	if err := json.Unmarshal(stub.body("POST /graphql"), &q); err != nil || q.Variables["o"] != "o" || q.Variables["r"] != "r" {
 		t.Errorf("query variables = %v (%v)", q.Variables, err)
+	}
+
+	// GitHub has older open pull requests than the page it returned.
+	stubGitHub(t, map[string]func([]byte) (int, string){
+		"POST /graphql": func([]byte) (int, string) {
+			return 200, strings.Replace(graphQLReply, `"hasNextPage":false`, `"hasNextPage":true`, 1)
+		},
+	})
+	if list, err := api.List(ctx); err != nil || len(list.PRs) != 2 || !list.More {
+		t.Errorf("list with more pages = %+v %v", list, err)
 	}
 }
 
@@ -389,9 +399,9 @@ func TestTUIReviewsAPullRequestEndToEnd(t *testing.T) {
 	}
 
 	// The same pull request list is served from inside a review.
-	prs, err := sess.API.List(ctx)
-	if err != nil || len(prs) != 2 {
-		t.Errorf("list = %+v %v", prs, err)
+	list, err := sess.API.List(ctx)
+	if err != nil || len(list.PRs) != 2 {
+		t.Errorf("list = %+v %v", list, err)
 	}
 
 	// Through the reviewer the app sees the pull request's diff with its
@@ -449,7 +459,7 @@ func BenchmarkListOpenPRsDecode(b *testing.B) {
 		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(graphQLReply)), Header: make(http.Header)}, nil
 	})
 	for i := 0; i < b.N; i++ {
-		if _, err := listOpenPRs(context.Background(), "o", "r", "tok"); err != nil {
+		if _, _, err := listOpenPRs(context.Background(), "o", "r", "tok"); err != nil {
 			b.Fatal(err)
 		}
 	}

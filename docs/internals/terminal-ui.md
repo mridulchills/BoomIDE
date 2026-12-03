@@ -201,8 +201,9 @@ press Enter in the agent pane only after a send succeeds.
 ## Pull request review
 
 `px0 tui <github-pr-url>` opens a pull request directly; `R` lists the
-repository's open pull requests (number, title, author, review state) and
-Enter opens one. Only GitHub is supported.
+repository's newest 50 open pull requests (number, title, author, review state)
+and Enter opens one. When GitHub has more, the list says "showing newest 50
+open PRs"; there is no paging. Only GitHub is supported.
 
 How it fits together:
 
@@ -229,14 +230,18 @@ How it fits together:
 - **Merge.** `M` shows mergeability and the suggested message, asks for `y`,
   then merges. A pull request that cannot merge (conflicts, behind, blocked,
   draft, closed, merged) is refused with the reason.
-- **Fix with agent.** `f` picks a comment and builds a `selection.Selection`
-  for its file and lines. It calls `SendToAgent(sel, comment) error` on the
-  host if the host has it (checked by type assertion, so `Host` is unchanged);
-  otherwise the footer says "agent integration not available".
+- **Comments panel.** `C` lists the posted review comments and the drafts,
+  the cursor on the one nearest the selection; `d` deletes a draft. It needs
+  no agent.
+- **Fix with agent.** `f` opens the same panel, where Enter or `f` builds a
+  `selection.Selection` for the highlighted comment's file and line. It calls
+  `SendToAgent(sel, comment) error` on the host if the host has it (checked by
+  type assertion, so `Host` is unchanged); otherwise the footer says "agent
+  integration not available".
 
-Keys: `R` list (any view), `c` comment on the selection (diff), `A` approve,
-`X` request changes, `M` merge, `f` fix with agent. They are registered through
-the keymap, so `?` lists them.
+Keys: `R` list (any view), `c` comment on the selection (diff), `C` comments
+and drafts, `A` approve, `X` request changes, `M` merge, `f` fix with agent.
+They are registered through the keymap, so `?` lists them.
 
 One endpoint was added: `GET /api/tui/pr/list` (`tui_pr.go`, registered by one
 line in `server.go`). px0 has no endpoint that lists a repository's open pull

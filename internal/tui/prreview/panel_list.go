@@ -21,9 +21,9 @@ const progressTick = 200 * time.Millisecond
 
 type (
 	listMsg struct {
-		seq int
-		prs []engine.PRSummary
-		err error
+		seq  int
+		list engine.PRList
+		err  error
 	}
 	openedMsg struct {
 		seq  int
@@ -43,6 +43,7 @@ type listPanel struct {
 	loading bool
 	err     string
 	prs     []engine.PRSummary
+	more    bool // GitHub has older open pull requests than prs
 	cursor  int
 	scroll  int
 
@@ -80,7 +81,7 @@ func (p *listPanel) start() tea.Cmd {
 	}
 	p.seq++
 	seq := p.seq
-	p.loading, p.err, p.prs, p.cursor, p.scroll, p.opening, p.cancel = true, "", nil, 0, 0, "", nil
+	p.loading, p.err, p.prs, p.more, p.cursor, p.scroll, p.opening, p.cancel = true, "", nil, false, 0, 0, "", nil
 	api := p.r.listAPI()
 	return func() tea.Msg {
 		if api == nil {
@@ -88,8 +89,8 @@ func (p *listPanel) start() tea.Cmd {
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), callLimit)
 		defer cancel()
-		prs, err := api.List(ctx)
-		return listMsg{seq, prs, err}
+		list, err := api.List(ctx)
+		return listMsg{seq, list, err}
 	}
 }
 
@@ -104,7 +105,7 @@ func (p *listPanel) Update(msg tea.Msg, h app.Host) tea.Cmd {
 			p.err = m.err.Error()
 			return nil
 		}
-		p.prs = m.prs
+		p.prs, p.more = m.list.PRs, m.list.More
 		if p.leaving() && len(p.prs) > 0 {
 			p.cursor = 1 // the open pull request is already shown; start on the next
 			if p.cursor >= p.rows() {
@@ -214,6 +215,9 @@ func (p *listPanel) View(width, height int, th theme.Theme) []string {
 	if p.err != "" {
 		lines = append(lines, wrapStyled(p.err, width, th.Red)...)
 		lines = append(lines, "")
+	}
+	if p.more {
+		lines = append(lines, theme.Paint(fmt.Sprintf("showing newest %d open PRs", len(p.prs)), th.Subtext, nil, false), "")
 	}
 	list := p.listRows(width, th)
 	room := max(height-len(lines)-2, 1)

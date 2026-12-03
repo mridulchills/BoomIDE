@@ -93,7 +93,7 @@ func errorText(resp *http.Response) string {
 }
 
 // List implements PRAPI.
-func (p *PRHTTP) List(ctx context.Context) ([]PRSummary, error) {
+func (p *PRHTTP) List(ctx context.Context) (PRList, error) {
 	var r struct {
 		PRs []struct {
 			Number int    `json:"number"`
@@ -103,13 +103,14 @@ func (p *PRHTTP) List(ctx context.Context) ([]PRSummary, error) {
 			Draft  bool   `json:"draft"`
 			Review string `json:"review"`
 		} `json:"prs"`
+		More bool `json:"more"`
 	}
 	if err := p.call(ctx, http.MethodGet, "/api/tui/pr/list", nil, nil, &r); err != nil {
-		return nil, err
+		return PRList{}, err
 	}
-	out := make([]PRSummary, len(r.PRs))
+	out := PRList{PRs: make([]PRSummary, len(r.PRs)), More: r.More}
 	for i, x := range r.PRs {
-		out[i] = PRSummary{x.Number, x.Title, x.Author, x.URL, x.Draft, x.Review}
+		out.PRs[i] = PRSummary{x.Number, x.Title, x.Author, x.URL, x.Draft, x.Review}
 	}
 	return out, nil
 }

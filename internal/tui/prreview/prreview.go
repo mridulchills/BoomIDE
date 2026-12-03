@@ -33,6 +33,7 @@ const (
 	ActApprove        keymap.Action = "pr.approve"
 	ActRequestChanges keymap.Action = "pr.request-changes"
 	ActMerge          keymap.Action = "pr.merge"
+	ActComments       keymap.Action = "pr.comments"
 	ActFix            keymap.Action = "pr.fix"
 )
 
@@ -134,6 +135,7 @@ func (r *Reviewer) Extend(cfg *app.Config) {
 		{Keys: []string{"A"}, Action: ActApprove, Context: keymap.Global, Help: "PR: approve (sends drafts)"},
 		{Keys: []string{"X"}, Action: ActRequestChanges, Context: keymap.Global, Help: "PR: request changes (sends drafts)"},
 		{Keys: []string{"M"}, Action: ActMerge, Context: keymap.Global, Help: "PR: merge"},
+		{Keys: []string{"C"}, Action: ActComments, Context: keymap.Global, Help: "PR: review comments and drafts (d deletes a draft)"},
 		{Keys: []string{"f"}, Action: ActFix, Context: keymap.Global, Help: "PR: fix a review comment with the agent"},
 	} {
 		cfg.Keys.Register(b)
@@ -148,6 +150,7 @@ func (r *Reviewer) Extend(cfg *app.Config) {
 		ActApprove:        func(h app.Host) tea.Cmd { return r.actSubmit(h, engine.VerdictApprove) },
 		ActRequestChanges: func(h app.Host) tea.Cmd { return r.actSubmit(h, engine.VerdictRequestChanges) },
 		ActMerge:          r.actMerge,
+		ActComments:       r.actComments,
 		ActFix:            r.actFix,
 	})
 }
@@ -251,7 +254,10 @@ func noticeErr(text string) tea.Cmd {
 	return func() tea.Msg { return app.NoticeMsg{Text: text, Err: true} }
 }
 
-const notReviewing = "not reviewing a pull request: press R to open one"
+const (
+	notReviewing = "not reviewing a pull request: press R to open one"
+	noAgent      = "agent integration not available"
+)
 
 // authStep is the exact thing to do when the engine has no forge token.
 func authStep(f engine.PRForge) string {
@@ -322,18 +328,26 @@ func (r *Reviewer) actMerge(h app.Host) tea.Cmd {
 	return r.merge.start(a)
 }
 
-func (r *Reviewer) actFix(h app.Host) tea.Cmd {
+func (r *Reviewer) actComments(h app.Host) tea.Cmd {
 	a := r.active()
 	if a == nil {
 		return noticeErr(notReviewing)
 	}
-	if _, ok := h.(agentSender); !ok {
-		return noticeErr("agent integration not available")
-	}
+	_, fix := h.(agentSender)
 	cur, _ := h.Current()
-	r.comments.start(a, cur.Path, h.Selection())
+	r.comments.start(a, cur.Path, h.Selection(), fix)
 	h.OpenPanel(panelComments)
 	return nil
+}
+
+func (r *Reviewer) actFix(h app.Host) tea.Cmd {
+	if r.active() == nil {
+		return noticeErr(notReviewing)
+	}
+	if _, ok := h.(agentSender); !ok {
+		return noticeErr(noAgent)
+	}
+	return r.actComments(h)
 }
 
 // overlayKey resolves a key in the overlay context, so panels move and close
