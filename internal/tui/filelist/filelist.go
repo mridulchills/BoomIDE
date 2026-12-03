@@ -20,6 +20,7 @@ type Item struct {
 	Header bool
 	Group  engine.Group
 	Count  int           // headings only: files in the group
+	Title  string        // headings only: replaces the group's name when set
 	Change engine.Change // files only
 }
 
@@ -37,6 +38,18 @@ func Items(s engine.Snapshot) []Item {
 				out = append(out, Item{Group: g, Change: c})
 			}
 		}
+	}
+	return out
+}
+
+// Titled flattens an arbitrary list of files under one heading called title.
+// The app uses it for views that are not the working-tree changes, such as one
+// commit's files; every change should carry the same group.
+func Titled(title string, g engine.Group, changes []engine.Change) []Item {
+	out := make([]Item, 0, len(changes)+1)
+	out = append(out, Item{Header: true, Group: g, Count: len(changes), Title: title})
+	for _, c := range changes {
+		out = append(out, Item{Group: g, Change: c})
 	}
 	return out
 }
@@ -160,7 +173,11 @@ func pad(s string, width int, bg color.Color, th theme.Theme) string {
 }
 
 func header(it Item, width int, th theme.Theme) string {
-	t := ansi.Truncate("▾ "+it.Group.String()+" "+strconv.Itoa(it.Count), width, "…")
+	name := it.Title
+	if name == "" {
+		name = it.Group.String()
+	}
+	t := ansi.Truncate("▾ "+name+" "+strconv.Itoa(it.Count), width, "…")
 	return pad(theme.Paint(t, th.Lavender, th.Mantle, true), width, th.Mantle, th)
 }
 

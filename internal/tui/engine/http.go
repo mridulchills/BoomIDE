@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -36,6 +37,14 @@ func NewHTTP(base string, hc *http.Client) *HTTP {
 	return &HTTP{base: strings.TrimRight(base, "/"), hc: hc}
 }
 
+// httpError is a non-200 answer from the engine.
+type httpError struct {
+	code int
+	msg  string
+}
+
+func (e *httpError) Error() string { return e.msg }
+
 func (h *HTTP) get(ctx context.Context, path string, q url.Values, accept string) (*http.Response, error) {
 	u := h.base + path
 	if len(q) > 0 {
@@ -55,7 +64,7 @@ func (h *HTTP) get(ctx context.Context, path string, q url.Values, accept string
 	if resp.StatusCode != http.StatusOK {
 		defer resp.Body.Close()
 		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
-		return nil, fmt.Errorf("engine %s: %s %s", path, resp.Status, strings.TrimSpace(string(msg)))
+		return nil, &httpError{code: resp.StatusCode, msg: fmt.Sprintf("engine %s: %s %s", path, resp.Status, strings.TrimSpace(string(msg)))}
 	}
 	return resp, nil
 }
@@ -123,11 +132,27 @@ func (h *HTTP) Changes(ctx context.Context) (Snapshot, error) {
 	return p.snapshot(), nil
 }
 
-// Diff implements Client.
+// Diff implements Client. The Staged group reads the index against HEAD and
+// the Unstaged group the working tree against the index, so a file that was
+// staged and then edited shows each half in its own group. An engine without
+// those views (404) falls back to the combined working-tree diff.
 func (h *HTTP) Diff(ctx context.Context, path string, group Group) (FileDiff, error) {
 	if group == Untracked {
 		return h.untrackedDiff(ctx, path)
 	}
+	if group == Staged || group == Unstaged {
+		side := map[Group]string{Staged: "staged", Unstaged: "unstaged"}[group]
+		fd, err := h.readDiff(ctx, "/api/tui/diff", url.Values{"path": {path}, "side": {side}}, path)
+		var he *httpError
+		if err == nil || !errors.As(err, &he) || he.code != http.StatusNotFound {
+			return fd, err
+		}
+	}
+	return h.readDiff(ctx, "/api/diff", url.Values{"path": {path}}, path)
+}
+
+// readDiff fetches a diff endpoint's response and converts its hunks.
+func (h *HTTP) readDiff(ctx context.Context, endpoint string, q url.Values, path string) (FileDiff, error) {
 	var d struct {
 		Diff  string `json:"diff"`
 		Hunks []struct {
@@ -142,7 +167,7 @@ func (h *HTTP) Diff(ctx context.Context, path string, group Group) (FileDiff, er
 			} `json:"rows"`
 		} `json:"hunks"`
 	}
-	if err := h.getJSON(ctx, "/api/diff", url.Values{"path": {path}}, &d); err != nil {
+	if err := h.getJSON(ctx, endpoint, q, &d); err != nil {
 		return FileDiff{}, err
 	}
 	fd := FileDiff{Path: path, Binary: len(d.Hunks) == 0 && strings.Contains(d.Diff, "Binary files")}

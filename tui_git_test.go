@@ -1,0 +1,551 @@
+package main
+
+import (
+	"context"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"px0/internal/tui/engine"
+	"px0/internal/tui/hunkpatch"
+)
+
+// gitEnv is a temporary repository with a helper to run git in it.
+type gitEnv struct {
+	t    *testing.T
+	dir  string
+	git  func(args ...string) string
+	file func(name, body string)
+}
+
+func newGitEnv(t *testing.T) *gitEnv {
+	t.Helper()
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := &gitEnv{t: t, dir: dir}
+	e.git = func(args ...string) string {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
+		cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+		return string(out)
+	}
+	e.file = func(name, body string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	e.git("init", "-q", "-b", "main")
+	e.git("config", "user.email", "t@t")
+	e.git("config", "user.name", "t")
+	return e
+}
+
+// client starts the real engine over the repository and returns the same HTTP
+// client `px0 tui` uses.
+func (e *gitEnv) client() *engine.HTTP {
+	e.t.Helper()
+	base, stop, err := startTUIEngine(e.dir)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	e.t.Cleanup(stop)
+	return engine.NewHTTP(base, nil)
+}
+
+func ctx(t *testing.T) context.Context {
+	c, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	t.Cleanup(cancel)
+	return c
+}
+
+func rowTexts(fd engine.FileDiff, kind engine.RowKind) []string {
+	var out []string
+	for _, h := range fd.Hunks {
+		for _, r := range h.Rows {
+			if r.Kind == kind {
+				out = append(out, r.Text)
+			}
+		}
+	}
+	return out
+}
+
+func TestTUIDiffSidesOfAStagedThenEditedFile(t *testing.T) {
+	e := newGitEnv(t)
+	e.file("a.txt", "one\ntwo\nthree\n")
+	e.git("add", "-A")
+	e.git("commit", "-q", "-m", "init")
+	e.file("a.txt", "one\nTWO\nthree\n")
+	e.git("add", "a.txt")
+	e.file("a.txt", "one\nTWO\nTHREE\n")
+	c := e.client()
+	cx := ctx(t)
+
+	staged, err := c.Diff(cx, "a.txt", engine.Staged)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(rowTexts(staged, engine.Add), ","); got != "TWO" {
+		t.Errorf("staged additions = %q, want only the staged edit", got)
+	}
+	unstaged, err := c.Diff(cx, "a.txt", engine.Unstaged)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(rowTexts(unstaged, engine.Add), ","); got != "THREE" {
+		t.Errorf("unstaged additions = %q, want only the later edit", got)
+	}
+	if got := strings.Join(rowTexts(unstaged, engine.Del), ","); got != "three" {
+		t.Errorf("unstaged deletions = %q", got)
+	}
+
+	snap, err := c.Changes(cx)
+	if err != nil || snap.Count(engine.Staged) != 1 || snap.Count(engine.Unstaged) != 1 {
+		t.Fatalf("snapshot = %+v, %v", snap, err)
+	}
+}
+
+func TestTUIStageAndUnstageFilesAndCommit(t *testing.T) {
+	e := newGitEnv(t)
+	e.file("a.txt", "one\n")
+	e.git("add", "-A")
+	e.git("commit", "-q", "-m", "init")
+	e.file("a.txt", "one\ntwo\n")
+	e.file("b.txt", "new\n")
+	c := e.client()
+	cx := ctx(t)
+
+	if err := c.Stage(cx, "a.txt"); err != nil {
+		t.Fatal(err)
+	}
+	if got := e.git("diff", "--cached", "--name-only"); strings.TrimSpace(got) != "a.txt" {
+		t.Fatalf("staged = %q", got)
+	}
+	if err := c.Unstage(cx, "a.txt"); err != nil {
+		t.Fatal(err)
+	}
+	if got := e.git("diff", "--cached", "--name-only"); strings.TrimSpace(got) != "" {
+		t.Fatalf("staged after unstage = %q", got)
+	}
+	if err := c.Stage(cx, "b.txt"); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Commit(cx, "add b\n\nwhy"); err != nil {
+		t.Fatal(err)
+	}
+	if got := e.git("log", "-1", "--format=%B"); !strings.HasPrefix(got, "add b\n\nwhy") {
+		t.Errorf("commit message = %q", got)
+	}
+	if got := e.git("show", "--name-only", "--format=", "HEAD"); strings.TrimSpace(got) != "b.txt" {
+		t.Errorf("commit contents = %q (a.txt must stay out)", got)
+	}
+	if err := c.Commit(cx, "   "); err == nil {
+		t.Error("an empty message was accepted")
+	}
+}
+
+// pickRows selects the rows of hunk 0 of fd whose text is in want.
+func pickRows(fd engine.FileDiff, want ...string) map[int]bool {
+	picked := map[int]bool{}
+	for i, r := range fd.Hunks[0].Rows {
+		for _, w := range want {
+			if r.Kind != engine.Context && r.Text == w {
+				picked[i] = true
+			}
+		}
+	}
+	return picked
+}
+
+func TestTUIStageHunksAndSelectedLines(t *testing.T) {
+	e := newGitEnv(t)
+	var lines []string
+	for i := 1; i <= 30; i++ {
+		lines = append(lines, "line"+string(rune('a'+i%26))+strings.Repeat("x", i))
+	}
+	base := strings.Join(lines, "\n") + "\n"
+	e.file("f.txt", base)
+	e.git("add", "-A")
+	e.git("commit", "-q", "-m", "init")
+	edited := append([]string(nil), lines...)
+	edited[1] = "CHANGED-EARLY"
+	edited[27] = "CHANGED-LATE"
+	e.file("f.txt", strings.Join(edited, "\n")+"\n")
+	c := e.client()
+	cx := ctx(t)
+
+	fd, err := c.Diff(cx, "f.txt", engine.Unstaged)
+	if err != nil || len(fd.Hunks) != 2 {
+		t.Fatalf("diff = %+v, %v", fd, err)
+	}
+	// Stage the second hunk only.
+	patch, ok := hunkpatch.Build(fd.Hunks[1], nil, engine.HunkStage)
+	if !ok {
+		t.Fatal("no patch")
+	}
+	if err := c.ApplyHunk(cx, "f.txt", patch, engine.HunkStage); err != nil {
+		t.Fatal(err)
+	}
+	cached := e.git("diff", "--cached", "-U0")
+	if !strings.Contains(cached, "+CHANGED-LATE") || strings.Contains(cached, "CHANGED-EARLY") {
+		t.Fatalf("cached diff after staging hunk 2:\n%s", cached)
+	}
+	// The Staged group now shows exactly that hunk, the Unstaged group the other.
+	sd, _ := c.Diff(cx, "f.txt", engine.Staged)
+	ud, _ := c.Diff(cx, "f.txt", engine.Unstaged)
+	if got := rowTexts(sd, engine.Add); len(got) != 1 || got[0] != "CHANGED-LATE" {
+		t.Errorf("staged group adds %v", got)
+	}
+	if got := rowTexts(ud, engine.Add); len(got) != 1 || got[0] != "CHANGED-EARLY" {
+		t.Errorf("unstaged group adds %v", got)
+	}
+	// Unstage it again.
+	patch, _ = hunkpatch.Build(sd.Hunks[0], nil, engine.HunkUnstage)
+	if err := c.ApplyHunk(cx, "f.txt", patch, engine.HunkUnstage); err != nil {
+		t.Fatal(err)
+	}
+	if got := e.git("diff", "--cached"); strings.TrimSpace(got) != "" {
+		t.Fatalf("index not clean after unstaging the hunk:\n%s", got)
+	}
+
+	// Single lines: a block that replaces two lines with three new ones.
+	e.git("checkout", "--", "f.txt")
+	block := append([]string(nil), lines...)
+	block = append(block[:9], append([]string{"new1", "new2", "new3"}, block[11:]...)...)
+	e.file("f.txt", strings.Join(block, "\n")+"\n")
+	fd, err = c.Diff(cx, "f.txt", engine.Unstaged)
+	if err != nil || len(fd.Hunks) != 1 {
+		t.Fatalf("block diff = %+v, %v", fd, err)
+	}
+	// Stage the deletion of the first old line and the addition of new2 only.
+	oldFirst := lines[9]
+	patch, ok = hunkpatch.Build(fd.Hunks[0], pickRows(fd, oldFirst, "new2"), engine.HunkStage)
+	if !ok {
+		t.Fatal("no partial patch")
+	}
+	if err := c.ApplyHunk(cx, "f.txt", patch, engine.HunkStage); err != nil {
+		t.Fatalf("partial stage: %v\n%s", err, patch)
+	}
+	cached = e.git("diff", "--cached", "-U0")
+	for _, want := range []string{"-" + oldFirst, "+new2"} {
+		if !strings.Contains(cached, want) {
+			t.Errorf("cached diff lacks %q:\n%s", want, cached)
+		}
+	}
+	for _, not := range []string{"+new1", "+new3", "-" + lines[10]} {
+		if strings.Contains(cached, not) {
+			t.Errorf("cached diff has %q:\n%s", not, cached)
+		}
+	}
+	// And unstage just one of those lines again (the addition).
+	sd, _ = c.Diff(cx, "f.txt", engine.Staged)
+	patch, ok = hunkpatch.Build(sd.Hunks[0], pickRows(sd, "new2"), engine.HunkUnstage)
+	if !ok {
+		t.Fatal("no partial unstage patch")
+	}
+	if err := c.ApplyHunk(cx, "f.txt", patch, engine.HunkUnstage); err != nil {
+		t.Fatalf("partial unstage: %v\n%s", err, patch)
+	}
+	cached = e.git("diff", "--cached", "-U0")
+	if strings.Contains(cached, "new2") || !strings.Contains(cached, "-"+oldFirst) {
+		t.Errorf("cached diff after unstaging new2:\n%s", cached)
+	}
+	// A bad patch is an error, not a panic.
+	if err := c.ApplyHunk(cx, "f.txt", "not a hunk", engine.HunkStage); err == nil {
+		t.Error("garbage hunk accepted")
+	}
+}
+
+// remoteEnv is a repository with a bare origin it tracks.
+func remoteEnv(t *testing.T) (*gitEnv, string) {
+	t.Helper()
+	e := newGitEnv(t)
+	bare, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out, err := exec.Command("git", "init", "-q", "--bare", "-b", "main", bare).CombinedOutput(); err != nil {
+		t.Fatalf("bare init: %v\n%s", err, out)
+	}
+	e.file("a.txt", "one\n")
+	e.git("add", "-A")
+	e.git("commit", "-q", "-m", "init")
+	e.git("remote", "add", "origin", bare)
+	e.git("push", "-q", "-u", "origin", "main")
+	e.git("remote", "set-head", "origin", "main")
+	return e, bare
+}
+
+func TestTUIUnpushedCommitsAndPush(t *testing.T) {
+	e, bare := remoteEnv(t)
+	e.file("a.txt", "one\ntwo\n")
+	e.file("n.txt", "new\n")
+	e.git("add", "-A")
+	e.git("commit", "-q", "-m", "second: two files")
+	e.file("a.txt", "one\ntwo\nthree\n")
+	e.git("add", "-A")
+	e.git("commit", "-q", "-m", "third")
+	c := e.client()
+	cx := ctx(t)
+
+	u, err := c.Unpushed(cx)
+	if err != nil || u.Upstream != "origin/main" || len(u.Commits) != 2 || u.Commits[0].Subject != "third" || u.Commits[1].Subject != "second: two files" {
+		t.Fatalf("unpushed = %+v, %v", u, err)
+	}
+	second := u.Commits[1]
+	files, err := c.CommitFiles(cx, second.Hash)
+	if err != nil || len(files) != 2 {
+		t.Fatalf("files = %+v, %v", files, err)
+	}
+	byPath := map[string]engine.CommitFile{}
+	for _, f := range files {
+		byPath[f.Path] = f
+	}
+	if byPath["n.txt"].Status != "A" || byPath["a.txt"].Status != "M" || byPath["a.txt"].Add != 1 {
+		t.Errorf("files = %+v", files)
+	}
+	info, err := c.CommitInfo(cx, second.Hash)
+	if err != nil || info.Subject != "second: two files" || info.Files != 2 {
+		t.Errorf("info = %+v, %v", info, err)
+	}
+	// Each file's diff is what that commit changed, not the working tree.
+	fd, err := c.CommitDiff(cx, second.Hash, "a.txt")
+	if err != nil || strings.Join(rowTexts(fd, engine.Add), ",") != "two" {
+		t.Errorf("commit diff = %+v, %v", fd, err)
+	}
+
+	if err := c.Push(cx); err != nil {
+		t.Fatal(err)
+	}
+	local := strings.TrimSpace(e.git("rev-parse", "HEAD"))
+	remote, _ := exec.Command("git", "-C", bare, "rev-parse", "main").Output()
+	if strings.TrimSpace(string(remote)) != local {
+		t.Errorf("remote main = %s, want %s", remote, local)
+	}
+	if u, _ = c.Unpushed(cx); len(u.Commits) != 0 {
+		t.Errorf("still unpushed: %+v", u)
+	}
+}
+
+func TestTUIPullFastForwardsAndRefusesDivergence(t *testing.T) {
+	e, bare := remoteEnv(t)
+	other := filepath.Join(t.TempDir(), "other")
+	if out, err := exec.Command("git", "clone", "-q", bare, other).CombinedOutput(); err != nil {
+		t.Fatalf("clone: %v\n%s", err, out)
+	}
+	otherGit := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-C", other, "-c", "user.email=o@o", "-c", "user.name=o"}, args...)...)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(other, "remote.txt"), []byte("r\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	otherGit("add", "-A")
+	otherGit("commit", "-q", "-m", "from elsewhere")
+	otherGit("push", "-q")
+
+	c := e.client()
+	cx := ctx(t)
+	msg, err := c.Pull(cx)
+	if err != nil || msg == "" {
+		t.Fatalf("pull = %q, %v", msg, err)
+	}
+	if _, err := os.Stat(filepath.Join(e.dir, "remote.txt")); err != nil {
+		t.Errorf("pull did not bring the file: %v", err)
+	}
+
+	// Diverge: a local commit and a new remote commit. Pull must refuse
+	// rather than merge, and push must fail with git's own text, not force.
+	e.file("mine.txt", "m\n")
+	e.git("add", "-A")
+	e.git("commit", "-q", "-m", "mine")
+	if err := os.WriteFile(filepath.Join(other, "again.txt"), []byte("a\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	otherGit("add", "-A")
+	otherGit("commit", "-q", "-m", "again")
+	otherGit("push", "-q")
+	if _, err := c.Pull(cx); err == nil || !strings.Contains(err.Error(), "diverged") {
+		t.Errorf("diverged pull error = %v", err)
+	}
+	err = c.Push(cx)
+	if err == nil {
+		t.Fatal("a non-fast-forward push succeeded")
+	}
+	if !strings.Contains(err.Error(), "rejected") && !strings.Contains(err.Error(), "failed to push") {
+		t.Errorf("push error lacks git's text: %v", err)
+	}
+	if remoteLog, _ := exec.Command("git", "-C", bare, "log", "--format=%s", "main").Output(); strings.Contains(string(remoteLog), "mine") {
+		t.Error("the diverged push reached the remote")
+	}
+
+	// A dirty tree is refused with the engine's message.
+	e.file("a.txt", "dirty\n")
+	if _, err := c.Pull(cx); err == nil {
+		t.Error("pull with local changes succeeded")
+	}
+}
+
+func TestTUIBranchAgainstDefaultBranch(t *testing.T) {
+	e := newGitEnv(t)
+	e.file("a.txt", "one\n")
+	e.file("keep.txt", "keep\n")
+	e.git("add", "-A")
+	e.git("commit", "-q", "-m", "init")
+	e.git("checkout", "-q", "-b", "feature")
+	e.file("a.txt", "one\ntwo\n")
+	e.file("added.txt", "added\n")
+	e.git("add", "-A")
+	e.git("commit", "-q", "-m", "feature work")
+	e.git("rm", "-q", "keep.txt")
+	e.git("commit", "-q", "-m", "drop keep")
+	// main moves on: its change must not show up in the branch comparison.
+	e.git("checkout", "-q", "main")
+	e.file("main-only.txt", "m\n")
+	e.git("add", "-A")
+	e.git("commit", "-q", "-m", "main moves")
+	e.git("checkout", "-q", "feature")
+	c := e.client()
+	cx := ctx(t)
+
+	b, err := c.Branch(cx)
+	if err != nil || !b.Available || b.Name != "feature" || b.Base != "main" {
+		t.Fatalf("branch = %+v, %v", b, err)
+	}
+	got := map[string]string{}
+	for _, f := range b.Files {
+		got[f.Path] = f.Status
+	}
+	want := map[string]string{"a.txt": "M", "added.txt": "A", "keep.txt": "D"}
+	if len(got) != len(want) {
+		t.Fatalf("files = %v, want %v", got, want)
+	}
+	for p, s := range want {
+		if got[p] != s {
+			t.Errorf("%s = %q, want %q", p, got[p], s)
+		}
+	}
+	fd, err := c.BranchDiff(cx, b, "a.txt")
+	if err != nil || strings.Join(rowTexts(fd, engine.Add), ",") != "two" {
+		t.Errorf("branch diff = %+v, %v", fd, err)
+	}
+	gone, err := c.BranchDiff(cx, b, "keep.txt")
+	if err != nil || strings.Join(rowTexts(gone, engine.Del), ",") != "keep" {
+		t.Errorf("deleted file diff = %+v, %v", gone, err)
+	}
+
+	// On the default branch itself there is nothing to compare.
+	e.git("checkout", "-q", "main")
+	if b, err = c.Branch(cx); err != nil || !b.Available || len(b.Files) != 0 {
+		t.Errorf("on main: %+v, %v", b, err)
+	}
+}
+
+func TestTUIBranchPrefersTheRemoteDefaultBranch(t *testing.T) {
+	e, _ := remoteEnv(t)
+	e.git("checkout", "-q", "-b", "topic")
+	e.file("t.txt", "t\n")
+	e.git("add", "-A")
+	e.git("commit", "-q", "-m", "topic")
+	b, err := e.client().Branch(ctx(t))
+	if err != nil || !b.Available || b.Base != "origin/main" || len(b.Files) != 1 || b.Files[0].Path != "t.txt" {
+		t.Errorf("branch = %+v, %v", b, err)
+	}
+}
+
+func TestTUIBranchWithoutADefaultBranch(t *testing.T) {
+	e := newGitEnv(t)
+	e.git("checkout", "-q", "-b", "dev")
+	e.file("a.txt", "one\n")
+	e.git("add", "-A")
+	e.git("commit", "-q", "-m", "init")
+	b, err := e.client().Branch(ctx(t))
+	if err != nil || b.Available || b.Reason == "" || b.Name != "dev" {
+		t.Errorf("branch = %+v, %v", b, err)
+	}
+}
+
+func TestTUIBranchOutsideAGitRepository(t *testing.T) {
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	base, stop, err := startTUIEngine(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stop()
+	c := engine.NewHTTP(base, nil)
+	b, err := c.Branch(ctx(t))
+	if err != nil || b.Available || b.Reason == "" {
+		t.Errorf("branch = %+v, %v", b, err)
+	}
+	if _, err := c.Unpushed(ctx(t)); err != nil {
+		t.Errorf("unpushed outside git: %v", err)
+	}
+}
+
+func TestTUIEndpointValidation(t *testing.T) {
+	e := newGitEnv(t)
+	e.file("a.txt", "one\n")
+	e.git("add", "-A")
+	e.git("commit", "-q", "-m", "init")
+	base, stop, err := startTUIEngine(e.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stop()
+	status := func(method, path string) int {
+		req, _ := http.NewRequestWithContext(ctx(t), method, base+path, nil)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		return resp.StatusCode
+	}
+	for path, want := range map[string]int{
+		"/api/tui/diff?path=a.txt&side=staged":   200,
+		"/api/tui/diff?path=a.txt&side=unstaged": 200,
+		"/api/tui/diff?path=a.txt":               400,
+		"/api/tui/diff?path=a.txt&side=both":     400,
+		"/api/tui/diff?path=../x&side=staged":    400,
+	} {
+		if got := status("GET", path); got != want {
+			t.Errorf("GET %s = %d, want %d", path, got, want)
+		}
+	}
+	if got := status("POST", "/api/tui/diff?path=a.txt&side=staged"); got != http.StatusMethodNotAllowed {
+		t.Errorf("POST diff = %d", got)
+	}
+	if got := status("POST", "/api/tui/branch"); got != http.StatusMethodNotAllowed {
+		t.Errorf("POST branch = %d", got)
+	}
+}
+
+func TestTUISuggestMessageWithoutAnAgentFails(t *testing.T) {
+	e := newGitEnv(t)
+	e.file("a.txt", "one\n")
+	e.git("add", "-A")
+	e.git("commit", "-q", "-m", "init")
+	e.file("a.txt", "two\n")
+	e.git("add", "-A")
+	c := e.client()
+	if _, err := c.SuggestMessage(ctx(t)); err == nil {
+		t.Error("a message was suggested with no coding agent configured")
+	}
+}

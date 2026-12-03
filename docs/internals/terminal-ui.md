@@ -23,6 +23,18 @@ over px0's existing JSON API:
 | Changed files, staged flags, branch, ahead/behind | `/api/git/refresh`, `/api/git/stream` (SSE `git-status`) |
 | A file's diff against `HEAD` | `/api/diff` |
 | Contents of an untracked file (rendered all-added) | `/api/raw` |
+| A staged file's diff (index against `HEAD`) and an unstaged file's diff (working tree against the index) | `/api/tui/diff?side=staged\|unstaged` (new, read-only) |
+| Stage or unstage a whole file; stage or unstage one hunk patch | `/api/git/stage`, `/api/git/unstage`, `/api/git/hunk` |
+| AI commit message (an agent job, polled) and the commit | `/api/git/commit-message` + `/api/agent/job`, `/api/git/commit` |
+| Push (never forced) and pull (fast-forward only) | `/api/git/push`, `/api/git/pull` |
+| Commits ahead of the tracking branch, a commit's files, its details, one file's diff in it | `/api/unpushed`, `/api/commitfiles`, `/api/commitdetail`, `/api/diff?ref=<sha>` |
+| The current branch against the default branch | `/api/tui/branch` (new, read-only), then `/api/diff?base=<merge-base>&ref=<head>` per file |
+
+Every state-changing call is a JSON `POST` carrying the engine's own address in
+its `Origin` header, which is what the engine's `localPost` check requires.
+The two `/api/tui/*` endpoints are the only engine additions; they live in
+`tui_api.go` with a one-line registration in `server.go`, because no existing
+endpoint gave a per-side index diff or a merge-base comparison.
 
 The in-process loopback choice keeps the UI free of engine internals (the
 engine is `package main` and could not be imported anyway), needs no second
@@ -38,10 +50,11 @@ Two engine behaviors shape the client:
   while an earlier read is still running, answers that arrive out of order are
   dropped, and a failed re-read keeps the diff already shown. If the stream
   breaks, the footer shows why until the next snapshot arrives.
-- `/api/diff` is working tree against `HEAD`. A file that is staged and then
-  edited again appears in both the Staged and Unstaged groups, and both show
-  that combined diff. Separate index-vs-HEAD and worktree-vs-index views need an
-  engine endpoint and belong with the staging work.
+- `/api/diff` is working tree against `HEAD`, so a file that is staged and then
+  edited again would show the same combined diff in both groups. The Staged
+  group therefore reads `/api/tui/diff?side=staged` (index against `HEAD`) and
+  the Unstaged group `/api/tui/diff?side=unstaged` (working tree against the
+  index). An engine without that endpoint (404) falls back to `/api/diff`.
 
 ## Package map
 
@@ -49,16 +62,19 @@ Each package has a small surface and tests plus a benchmark (`make verify`).
 
 | Package | Responsibility |
 | :--- | :--- |
-| `internal/tui/engine` | The `Client` interface (`Meta`, `Changes`, `Diff`, `Subscribe`), the plain data it returns, the HTTP implementation, and `Fake` for tests. The only package that knows about HTTP. |
+| `internal/tui/engine` | The `Client` interface (`Meta`, `Changes`, `Diff`, `Subscribe`), the plain data it returns, the HTTP implementation, and `Fake` for tests. The separate `Git` interface (`git.go`, `git_http.go`, `git_fake.go`) holds every git action. The only package that knows about HTTP. |
 | `internal/tui/diffmodel` | Pure data: aligns a file's rows into side-by-side pairs and a unified list, with word-level spans for the intra-line highlight. |
 | `internal/tui/theme` | Catppuccin Mocha palette and the diff tints derived from it (line wash, stronger word emphasis, selection, hunk header). |
 | `internal/tui/keymap` | Central data-driven key table: contexts, actions, bindings, canonical key names (`cmd` is `super`), and help generation. |
 | `internal/tui/selection` | The `Selection` value (path, side, line range, text) and the `Sink` interface (`Send(selection, comment)`) with a no-op default. |
 | `internal/tui/diffview` | Draws a `diffmodel.Model` into exactly-sized rows for the viewport only, maps screen positions to rows/sides, and extracts a `Selection`. |
 | `internal/tui/filelist` | The same for the file panel: grouping, cursor movement, scrolling, hit testing. |
+| `internal/tui/hunkpatch` | Pure: builds the patch text for a whole hunk or for only the selected changed lines, for staging or unstaging. |
+| `internal/tui/textedit` | A small multi-line text buffer with a cursor, used for the commit message. |
 | `internal/tui/app` | The Bubble Tea model: layout, input, live refresh, overlay panels, footer notices. |
 | `internal/tui/herdr` | Everything that talks to herdr behind a small `Client` interface: the Cmd+E toggle, the `Sink` that types into the agent pane, the message format, the `CLI` implementation and a `Fake`. |
 | `internal/tui/handoff` | The `a` key: a comment prompt panel plus the action and binding that send the selection to the agent. Wired in with `handoff.Install(&cfg)`. |
+| `internal/tui/gitactions` | Git for the terminal UI, built only from the extension points: `Install(&cfg, git)` registers its keys, actions and panels. |
 | `internal/tui` | `Run`: wires a client to the model and runs the program. |
 
 ## Behavior
@@ -79,6 +95,25 @@ Each package has a small surface and tests plus a benchmark (`make verify`).
 - **Keyboard.** `q` quits, `?` shows help generated from the keymap. Single
   letters inside lists: `j`/`k` move, `g`/`G` jump, `n`/`N` hunks, `V` selects
   lines, `v` toggles unified, `tab` switches focus, `[`/`]` step through files.
+- **Git.** Keys come from `gitactions`; `?` lists them.
+  - `s` / `u` stage / unstage. In the file list they act on the open file; in
+    the diff they act on the hunk under the cursor, or on only the selected
+    changed lines (`V` selects). An untracked file is staged whole.
+  - `c` or `⌘⏎` opens the commit panel, prefilled with a message the coding
+    agent writes for the staged changes (a loading line shows meanwhile, and
+    typing your own is fine). `⌘⏎` or `ctrl+s` commits, `esc` cancels, an empty
+    message is refused, and with nothing staged it says so instead.
+  - `P` pushes (never forced) and `U` pulls (fast-forward only, never merges);
+    the footer shows progress and git's own error text on failure.
+  - `l` lists the commits the branch is ahead of its upstream. `⏎` on one opens
+    its files in the normal file list, each with the diff that commit made.
+    In the diff, `l` still moves the cursor to the new column; press `tab`
+    first.
+  - `B` lists the files the branch changes against the default branch
+    (`origin/HEAD`, else `origin/main`, `origin/master`, `main`, `master`) from
+    their merge-base, committed changes only.
+  - `esc` in the file list leaves a commit or branch view for your changes.
+  - Every failure shows in the footer; none ends the session.
 - **Kitty keyboard protocol.** The view requests keyboard enhancements, so
   terminals that report them (Ghostty) deliver Cmd chords as `super+<key>`;
   other terminals keep working with single keys.
@@ -106,6 +141,16 @@ Later features add to the UI without editing core views:
   `herdr.Sink`.
 - **Notices.** A panel or action returns `app.Notify(text)` or
   `app.NotifyError(text)` to show a message in the footer for a few seconds.
+  Any key press also clears it.
+- **Workbench.** `app.Workbench` (a type assertion on the `Host`) is what
+  actions that change things need beyond `Host`: `Notify` (footer message: info
+  and error clear at the next key, busy stays until replaced), `DiffTarget`
+  (the open diff, the hunk under the cursor and the changed rows a selection
+  covers), `ShowFiles` / `ShowChanges` (replace the file list with a
+  `FileView`: a title, files and a loader for each file's diff, which is how
+  commit and branch views reuse the diff view) and `Reload`.
+- **Callback.** An async command returns `app.Callback(func(Host) tea.Cmd)`
+  to apply its result on the app's own goroutine.
 - **Engine.** Everything the UI reads comes through `engine.Client`, so a
   different backend (or a fake) is a drop-in.
 
@@ -200,7 +245,9 @@ press Enter in the agent pane only after a send succeeds.
 ## Testing
 
 Unit tests use `engine.Fake`; `engine`'s HTTP client is tested against
-`httptest` servers, and `tui_cmd_test.go` runs the real engine on a temporary
-git repository through the same HTTP client the command uses. The app tests
+`httptest` servers, and `tui_cmd_test.go` and `tui_git_test.go` run the real engine on temporary git
+repositories (with bare remotes for push and pull) through the same HTTP client
+the command uses. `engine.GitFake` and the app harness drive the git actions in
+`gitactions` tests. The app tests
 drive the model with real key and mouse messages through a small harness that
 runs commands the way Bubble Tea does.

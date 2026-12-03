@@ -20,7 +20,7 @@ func (m *Model) listHeight() int { return m.lay.bodyH }
 // instead; with nothing open yet the first file opens.
 func (m *Model) applySnapshot(s engine.Snapshot) tea.Cmd {
 	m.snap = s
-	m.items = filelist.Items(s)
+	m.items = m.buildItems()
 
 	if m.curKey != nil {
 		if i := filelist.Index(m.items, *m.curKey); i >= 0 {
