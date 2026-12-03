@@ -110,10 +110,6 @@ jobs:
         with:
           node-version: '20'
 
-      - name: Setup Bun
-        if: steps.merge.outputs.state == 'clean'
-        uses: oven-sh/setup-bun@v2
-
       # Failures are recorded, not raised, so the last step can say which check
       # failed on the pull request.
       - name: Run checks
