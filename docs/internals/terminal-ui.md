@@ -7,7 +7,7 @@ moving around the code; it never edits files.
 
 The terminal UI is a client of the same engine the browser UI uses. It lives
 entirely under `internal/tui/` plus one small command file (`tui_cmd.go`) and a
-three-line dispatch in `main.go`. Nothing under `web/` is touched, so syncing
+short `tui` dispatch in `main.go`. Nothing under `web/` is touched, so syncing
 from upstream stays conflict-free.
 
 ## How it reaches the engine
