@@ -300,3 +300,25 @@ func BenchmarkRender(b *testing.B) {
 		Render(m, p, th)
 	}
 }
+
+// A cursor on a hunk header (where tab, n/N and g land) must be visible: the
+// header row looks different from the same row without the cursor.
+func TestCursorOnHunkHeaderIsDrawn(t *testing.T) {
+	m := model()
+	for _, unified := range []bool{false, true} {
+		off := Render(m, Params{Unified: unified, Width: 80, Height: 2, Cursor: -1}, th)
+		on := Render(m, Params{Unified: unified, Width: 80, Height: 2, Cursor: 0}, th)
+		if plain(on[0]) != plain(off[0]) {
+			t.Errorf("unified=%v: cursor changed header text: %q vs %q", unified, plain(on[0]), plain(off[0]))
+		}
+		if on[0] == off[0] {
+			t.Errorf("unified=%v: cursor on the hunk header is not drawn", unified)
+		}
+		if !strings.Contains(on[0], "38;2;"+rgb(th.Mauve)) {
+			t.Errorf("unified=%v: cursor header should use the Mauve accent", unified)
+		}
+		if on[1] != off[1] {
+			t.Errorf("unified=%v: cursor on the header must not restyle the next row", unified)
+		}
+	}
+}

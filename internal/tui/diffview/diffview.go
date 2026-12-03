@@ -82,10 +82,16 @@ func blank(w int, th theme.Theme) string {
 	return theme.Paint(strings.Repeat(" ", w), nil, th.Base, false)
 }
 
-func headerRow(text string, width int, th theme.Theme) string {
+// headerRow draws a hunk header; with the cursor on it (where tab, n/N and g
+// land) it switches to the bold Mauve cursor accent on the cursor background.
+func headerRow(text string, width int, cursor bool, th theme.Theme) string {
 	t := ansi.Truncate(" "+text, width, "…")
 	pad := width - ansi.StringWidth(t)
-	return theme.Paint(t+strings.Repeat(" ", max(pad, 0)), th.Blue, th.HunkBg, false)
+	fg, bg := th.Blue, th.HunkBg
+	if cursor {
+		fg, bg = th.Mauve, th.CursorBg
+	}
+	return theme.Paint(t+strings.Repeat(" ", max(pad, 0)), fg, bg, cursor)
 }
 
 func kindColors(k engine.RowKind, th theme.Theme) (bg, emph, sign color.Color, mark string) {
@@ -127,7 +133,7 @@ func lineNo(n, gutter int) string {
 
 func sideRow(r diffmodel.SideRow, lay Layout, width int, cursor, selected bool, side selection.Side, th theme.Theme) string {
 	if r.Header != "" {
-		return headerRow(r.Header, width, th)
+		return headerRow(r.Header, width, cursor, th)
 	}
 	left := cell(r.Left, lay.Gutter, lay.LeftW, cursor && side == selection.Old, selected && side == selection.Old, th)
 	right := cell(r.Right, lay.Gutter, lay.RightW, cursor && side == selection.New, selected && side == selection.New, th)
@@ -137,7 +143,7 @@ func sideRow(r diffmodel.SideRow, lay Layout, width int, cursor, selected bool, 
 
 func unifiedRow(r diffmodel.UnifiedRow, lay Layout, width int, cursor, selected bool, th theme.Theme) string {
 	if r.Header != "" {
-		return headerRow(r.Header, width, th)
+		return headerRow(r.Header, width, cursor, th)
 	}
 	bg, emph, sign, mark := kindColors(r.Kind, th)
 	textBg := bg
