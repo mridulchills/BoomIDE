@@ -17,7 +17,7 @@ This document outlines the testing architecture, benchmark methodology, coverage
 
 ## 2. Package & Subsystem Coverage Breakdown
 
-All 11 packages in `px0` achieve **100% Package Test and Benchmark Coverage**:
+All packages in `px0` achieve **100% Package Test and Benchmark Coverage**. The terminal UI's packages under `internal/tui/` are listed in [Terminal UI](terminal-ui.md#package-map); the rest are:
 
 | Package | Statement Coverage | Test Files | Primary Focus & Capabilities Tested |
 | :--- | :--- | :--- | :--- |
@@ -70,7 +70,7 @@ Several core algorithms are tested to guarantee zero heap allocations (`0 B/op`,
 
 | Flag | Description | Typical Use Case |
 | :--- | :--- | :--- |
-| `(none)` or `--all` | Runs full test suite and all micro-benchmarks across all 11 packages | Pre-release and CI validation |
+| `(none)` or `--all` | Runs full test suite and all micro-benchmarks across all packages | Pre-release and CI validation |
 | `--fast` | Runs unit tests with `-short` and benchmarks with `-benchtime=100ms` | Fast inner-loop verification (~15s) |
 | `--test` | Runs tests and computes statement coverage only (skips benchmarks) | Unit testing & coverage inspection |
 | `--bench` | Runs micro-benchmarks only across all packages | Performance tuning & profiling |

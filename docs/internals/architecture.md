@@ -85,6 +85,7 @@ px0 is structured into decoupled core files and modular `internal/` packages:
 - **`internal/ui`**: Terminal formatting, ANSI colors, spinner animations, and TTY handling.
 - **`internal/metrics`**: Process memory, CPU, and goroutine monitoring.
 - **`internal/update`**: Self-update manifest checking, checksum verification, and binary replacement.
+- **`internal/tui/...`**: The terminal UI (`px0 tui`, started from [`tui_cmd.go`](../../tui_cmd.go)), a client of the engine's HTTP API; see [Terminal UI](terminal-ui.md#package-map) for its packages.
 
 ### Endpoints Reference
 

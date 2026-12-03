@@ -1,0 +1,183 @@
+package filelist
+
+import (
+	"fmt"
+	"strings"
+	"testing"
+
+	"github.com/charmbracelet/x/ansi"
+
+	"px0/internal/tui/engine"
+	"px0/internal/tui/theme"
+)
+
+var th = theme.Mocha()
+
+func snap() engine.Snapshot {
+	return engine.Snapshot{Changes: []engine.Change{
+		{Path: "a.go", Group: engine.Staged, Status: "A"},
+		{Path: "dir/sub/b.go", Group: engine.Unstaged, Status: "M"},
+		{Path: "c.go", Group: engine.Unstaged, Status: "D"},
+		{Path: "new.txt", Group: engine.Untracked, Status: "U"},
+	}}
+}
+
+func TestItems(t *testing.T) {
+	items := Items(snap())
+	// 3 headers + 4 files
+	if len(items) != 7 {
+		t.Fatalf("items = %d", len(items))
+	}
+	if !items[0].Header || items[0].Group != engine.Staged || items[0].Count != 1 {
+		t.Errorf("first = %+v", items[0])
+	}
+	if !items[2].Header || items[2].Count != 2 {
+		t.Errorf("unstaged header = %+v", items[2])
+	}
+	// Empty groups are omitted.
+	if got := Items(engine.Snapshot{Changes: []engine.Change{{Path: "x", Group: engine.Untracked}}}); len(got) != 2 {
+		t.Errorf("single group items = %d", len(got))
+	}
+	if len(Items(engine.Snapshot{})) != 0 {
+		t.Error("empty snapshot must have no items")
+	}
+}
+
+func TestNavigation(t *testing.T) {
+	items := Items(snap()) // H f H f f H f
+	if First(items) != 1 || Last(items) != 6 {
+		t.Errorf("First/Last = %d/%d", First(items), Last(items))
+	}
+	if First(nil) != -1 || Last(nil) != -1 {
+		t.Error("empty First/Last")
+	}
+	for _, tc := range []struct{ from, delta, want int }{
+		{1, 1, 3}, {3, 1, 4}, {4, 1, 6}, {6, 1, 6}, {6, -1, 4}, {3, -1, 1}, {1, -1, 1}, {1, 3, 6}, {6, -5, 1}, {1, 0, 1},
+	} {
+		if got := Move(items, tc.from, tc.delta); got != tc.want {
+			t.Errorf("Move(%d,%d) = %d, want %d", tc.from, tc.delta, got, tc.want)
+		}
+	}
+	if got := Move(nil, 0, 1); got != 0 {
+		t.Errorf("Move on empty = %d", got)
+	}
+	k := engine.Key{Path: "c.go", Group: engine.Unstaged}
+	if Index(items, k) != 4 || Index(items, engine.Key{Path: "zzz"}) != -1 {
+		t.Error("Index")
+	}
+	for _, tc := range []struct{ at, want int }{{0, 1}, {2, 3}, {5, 6}, {6, 6}, {100, 6}, {-3, 1}} {
+		if got := Nearest(items, tc.at); got != tc.want {
+			t.Errorf("Nearest(%d) = %d, want %d", tc.at, got, tc.want)
+		}
+	}
+	if Nearest(nil, 0) != -1 || Nearest([]Item{{Header: true}}, 0) != -1 {
+		t.Error("Nearest without files")
+	}
+}
+
+func TestEnsureVisible(t *testing.T) {
+	items := Items(snap())
+	for _, tc := range []struct{ scroll, cursor, height, want int }{
+		{0, 1, 3, 0},  // visible already
+		{0, 6, 3, 4},  // scroll down
+		{5, 3, 3, 2},  // scroll up, bringing the heading above into view
+		{2, 4, 3, 2},  // still visible
+		{0, 3, 0, 0},  // no room
+		{0, -1, 3, 0}, // no cursor
+		{9, 1, 3, 0},  // top clamp
+	} {
+		if got := EnsureVisible(items, tc.scroll, tc.cursor, tc.height); got != tc.want {
+			t.Errorf("EnsureVisible(%d,%d,%d) = %d, want %d", tc.scroll, tc.cursor, tc.height, got, tc.want)
+		}
+	}
+}
+
+func TestRender(t *testing.T) {
+	items := Items(snap())
+	for _, w := range []int{4, 12, 24, 40} {
+		rows := Render(items, Params{Width: w, Height: 9, Cursor: 4, Focused: true}, th)
+		if len(rows) != 9 {
+			t.Fatalf("rows = %d", len(rows))
+		}
+		for i, r := range rows {
+			if got := ansi.StringWidth(r); got != w {
+				t.Errorf("w=%d row %d is %d wide: %q", w, i, got, ansi.Strip(r))
+			}
+		}
+	}
+	rows := Render(items, Params{Width: 30, Height: 9, Cursor: 2 + 2, Focused: true}, th)
+	plain := func(i int) string { return ansi.Strip(rows[i]) }
+	if !strings.HasPrefix(plain(0), "▾ Staged 1") {
+		t.Errorf("header = %q", plain(0))
+	}
+	if !strings.Contains(plain(1), " A ") || !strings.Contains(plain(1), "a.go") {
+		t.Errorf("file row = %q", plain(1))
+	}
+	if r := plain(3); !strings.Contains(r, "b.go") || !strings.Contains(r, "dir/sub") {
+		t.Errorf("dir shown = %q", r)
+	}
+	if strings.TrimSpace(plain(8)) != "" {
+		t.Errorf("padding row = %q", plain(8))
+	}
+	// Focused vs unfocused cursor rows use different backgrounds.
+	foc := Render(items, Params{Width: 30, Height: 9, Cursor: 1, Focused: true}, th)[1]
+	unf := Render(items, Params{Width: 30, Height: 9, Cursor: 1, Focused: false}, th)[1]
+	if foc == unf {
+		t.Error("focus should change the cursor row's style")
+	}
+	// Empty status falls back to M; scroll offset skips rows.
+	odd := []Item{{Change: engine.Change{Path: "q.go"}}}
+	if r := ansi.Strip(Render(odd, Params{Width: 20, Height: 1, Cursor: -1}, th)[0]); !strings.Contains(r, " M ") {
+		t.Errorf("default status = %q", r)
+	}
+	if r := ansi.Strip(Render(items, Params{Width: 30, Height: 2, Scroll: 1, Cursor: -1}, th)[0]); !strings.Contains(r, "a.go") {
+		t.Errorf("scrolled = %q", r)
+	}
+	// Truncated long names get an ellipsis.
+	long := []Item{{Change: engine.Change{Path: "x/" + strings.Repeat("n", 50) + ".go", Status: "M"}}}
+	if r := ansi.Strip(Render(long, Params{Width: 20, Height: 1, Cursor: -1}, th)[0]); !strings.Contains(r, "…") {
+		t.Errorf("long name = %q", r)
+	}
+}
+
+func TestLocate(t *testing.T) {
+	items := Items(snap())
+	if i, ok := Locate(items, 0, 1); !ok || i != 1 {
+		t.Errorf("file hit = %d %v", i, ok)
+	}
+	if _, ok := Locate(items, 0, 0); ok {
+		t.Error("header must not be a hit")
+	}
+	if _, ok := Locate(items, 0, 50); ok {
+		t.Error("past the end must not be a hit")
+	}
+	if i, ok := Locate(items, 2, 1); !ok || i != 3 {
+		t.Errorf("scrolled hit = %d %v", i, ok)
+	}
+	if _, ok := Locate(items, 0, -1); ok {
+		t.Error("negative y")
+	}
+}
+
+func TestStatusColor(t *testing.T) {
+	seen := map[string]bool{}
+	for _, st := range []string{"A", "D", "!", "R", "C", "U", "M", ""} {
+		seen[theme.Hex(StatusColor(st, th))] = true
+	}
+	if len(seen) != 5 { // green, red, mauve, teal, yellow
+		t.Errorf("distinct status colors = %d", len(seen))
+	}
+}
+
+func BenchmarkRender(b *testing.B) {
+	var s engine.Snapshot
+	for i := 0; i < 5000; i++ {
+		s.Changes = append(s.Changes, engine.Change{Path: fmt.Sprintf("pkg%d/file%d.go", i%40, i), Group: engine.Group(i % 3), Status: "M"})
+	}
+	engine.SortChanges(s.Changes)
+	items := Items(s)
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		Render(items, Params{Width: 40, Height: 50, Scroll: 1000, Cursor: 1010, Focused: true}, th)
+	}
+}

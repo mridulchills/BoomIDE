@@ -1,0 +1,318 @@
+// Package diffview draws a diffmodel.Model into terminal rows and maps screen
+// positions back to rows. It renders only the rows that fit the viewport, so
+// cost is independent of diff size.
+package diffview
+
+import (
+	"image/color"
+	"strconv"
+	"strings"
+
+	"github.com/charmbracelet/x/ansi"
+
+	"px0/internal/tui/diffmodel"
+	"px0/internal/tui/engine"
+	"px0/internal/tui/selection"
+	"px0/internal/tui/theme"
+)
+
+// MinSideBySide is the narrowest diff pane that still gives each column room
+// to read; narrower panes default to the unified view.
+const MinSideBySide = 60
+
+// Params describes one frame.
+type Params struct {
+	Unified bool
+	Width   int
+	Height  int
+	Scroll  int // index of the first visible row
+	Cursor  int // highlighted row, or -1
+	// Selected rows lo..hi (inclusive) on Side; Sel is false when none.
+	Sel     bool
+	SelLo   int
+	SelHi   int
+	SelSide selection.Side
+}
+
+// Layout holds the column geometry of a frame, shared by Render and Locate.
+type Layout struct {
+	Unified bool
+	Gutter  int // width of one line-number column, including its trailing space
+	LeftW   int // side-by-side: width of the left column
+	RightW  int // side-by-side: width of the right column
+}
+
+// LayoutFor computes the geometry for a model at a pane width.
+func LayoutFor(m *diffmodel.Model, width int, unified bool) Layout {
+	g := len(strconv.Itoa(max(m.MaxLine, 1))) + 1
+	l := Layout{Unified: unified, Gutter: g}
+	if !unified {
+		l.LeftW = (width - 1) / 2
+		l.RightW = width - 1 - l.LeftW
+	}
+	return l
+}
+
+// Render returns Params.Height rows, each exactly Params.Width cells wide.
+func Render(m *diffmodel.Model, p Params, th theme.Theme) []string {
+	lay := LayoutFor(m, p.Width, p.Unified)
+	out := make([]string, 0, p.Height)
+	n := m.Rows(p.Unified)
+	for y := 0; y < p.Height; y++ {
+		i := p.Scroll + y
+		if i >= n {
+			out = append(out, blank(p.Width, th))
+			continue
+		}
+		selected := p.Sel && i >= p.SelLo && i <= p.SelHi
+		cursor := i == p.Cursor
+		var row string
+		if p.Unified {
+			row = unifiedRow(m.Uni[i], lay, p.Width, cursor, selected, th)
+		} else {
+			row = sideRow(m.Side[i], lay, p.Width, cursor, selected, p.SelSide, th)
+		}
+		// Panes too narrow for their own gutters must still not overflow.
+		out = append(out, ansi.Truncate(row, p.Width, ""))
+	}
+	return out
+}
+
+func blank(w int, th theme.Theme) string {
+	return theme.Paint(strings.Repeat(" ", w), nil, th.Base, false)
+}
+
+// headerRow draws a hunk header; with the cursor on it (where tab, n/N and g
+// land) it switches to the bold Mauve cursor accent on the cursor background.
+func headerRow(text string, width int, cursor bool, th theme.Theme) string {
+	t := ansi.Truncate(" "+text, width, "…")
+	pad := width - ansi.StringWidth(t)
+	fg, bg := th.Blue, th.HunkBg
+	if cursor {
+		fg, bg = th.Mauve, th.CursorBg
+	}
+	return theme.Paint(t+strings.Repeat(" ", max(pad, 0)), fg, bg, cursor)
+}
+
+func kindColors(k engine.RowKind, th theme.Theme) (bg, emph, sign color.Color, mark string) {
+	switch k {
+	case engine.Add:
+		return th.AddBg, th.AddEmphBg, th.Green, "+"
+	case engine.Del:
+		return th.DelBg, th.DelEmphBg, th.Red, "-"
+	}
+	return th.Base, th.Base, th.Overlay, " "
+}
+
+// cell draws one side: gutter, sign and text, exactly width cells.
+func cell(c diffmodel.Cell, gutter, width int, cursor, selected bool, th theme.Theme) string {
+	if !c.Present {
+		return theme.Paint(strings.Repeat(" ", width), nil, th.Mantle, false)
+	}
+	bg, emph, sign, mark := kindColors(c.Kind, th)
+	textBg := bg
+	if selected {
+		textBg, emph = th.SelectBg, th.Surface2
+	}
+	num := lineNo(c.Line, gutter)
+	numFg := th.GutterFg
+	if cursor {
+		numFg = th.Mauve
+	}
+	head := theme.Paint(num, numFg, bg, cursor) + theme.Paint(mark+" ", sign, textBg, true)
+	return head + text(c.Text, c.Emph, width-gutter-2, textBg, emph, th)
+}
+
+func lineNo(n, gutter int) string {
+	if n <= 0 {
+		return strings.Repeat(" ", gutter)
+	}
+	s := strconv.Itoa(n)
+	return strings.Repeat(" ", max(gutter-1-len(s), 0)) + s + " "
+}
+
+func sideRow(r diffmodel.SideRow, lay Layout, width int, cursor, selected bool, side selection.Side, th theme.Theme) string {
+	if r.Header != "" {
+		return headerRow(r.Header, width, cursor, th)
+	}
+	left := cell(r.Left, lay.Gutter, lay.LeftW, cursor && side == selection.Old, selected && side == selection.Old, th)
+	right := cell(r.Right, lay.Gutter, lay.RightW, cursor && side == selection.New, selected && side == selection.New, th)
+	div := theme.Paint("│", th.Surface1, th.Base, false)
+	return left + div + right
+}
+
+func unifiedRow(r diffmodel.UnifiedRow, lay Layout, width int, cursor, selected bool, th theme.Theme) string {
+	if r.Header != "" {
+		return headerRow(r.Header, width, cursor, th)
+	}
+	bg, emph, sign, mark := kindColors(r.Kind, th)
+	textBg := bg
+	if selected {
+		textBg, emph = th.SelectBg, th.Surface2
+	}
+	numFg := th.GutterFg
+	if cursor {
+		numFg = th.Mauve
+	}
+	nums := lineNo(r.OldLine, lay.Gutter) + lineNo(r.NewLine, lay.Gutter)
+	head := theme.Paint(nums, numFg, bg, cursor) + theme.Paint(mark+" ", sign, textBg, true)
+	return head + text(r.Text, r.Emph, width-2*lay.Gutter-2, textBg, emph, th)
+}
+
+// text draws s into exactly width cells: truncated with an ellipsis if too
+// long, padded with the background if short, with emphasized spans brighter.
+func text(s string, emph []diffmodel.Span, width int, bg, emphBg color.Color, th theme.Theme) string {
+	if width <= 0 {
+		return ""
+	}
+	limit, ellipsis := width, false
+	if ansi.StringWidth(s) > width {
+		limit, ellipsis = width-1, true
+	}
+	var sb strings.Builder
+	used := 0
+	runStart, runEmph := 0, false
+	flush := func(end int) {
+		if end > runStart {
+			b := bg
+			if runEmph {
+				b = emphBg
+			}
+			sb.WriteString(theme.Paint(s[runStart:end], th.Text, b, false))
+		}
+	}
+	end := len(s)
+	for i, r := range s {
+		w := ansi.StringWidth(string(r))
+		if used+w > limit {
+			end = i
+			break
+		}
+		e := inSpan(emph, i)
+		if i == 0 {
+			runEmph = e
+		} else if e != runEmph {
+			flush(i)
+			runStart, runEmph = i, e
+		}
+		used += w
+	}
+	flush(end)
+	if ellipsis {
+		sb.WriteString(theme.Paint("…", th.Overlay, bg, false))
+		used++
+	}
+	if used < width {
+		sb.WriteString(theme.Paint(strings.Repeat(" ", width-used), nil, bg, false))
+	}
+	return sb.String()
+}
+
+func inSpan(spans []diffmodel.Span, i int) bool {
+	for _, sp := range spans {
+		if i >= sp.Start && i < sp.End {
+			return true
+		}
+	}
+	return false
+}
+
+// Hit is a screen position resolved to a diff row and side.
+type Hit struct {
+	Row  int
+	Side selection.Side
+}
+
+// Locate maps a position inside the diff pane (x, y relative to its top-left)
+// to a row and side. ok is false below the last row. In the unified view the
+// side follows the row: deletions are Old, everything else New.
+func Locate(m *diffmodel.Model, p Params, x, y int) (Hit, bool) {
+	i := p.Scroll + y
+	if y < 0 || i < 0 || i >= m.Rows(p.Unified) {
+		return Hit{}, false
+	}
+	if p.Unified {
+		side := selection.New
+		if m.Uni[i].Kind == engine.Del && m.Uni[i].Header == "" {
+			side = selection.Old
+		}
+		return Hit{i, side}, true
+	}
+	lay := LayoutFor(m, p.Width, false)
+	side := selection.New
+	if x < lay.LeftW {
+		side = selection.Old
+	}
+	return Hit{i, side}, true
+}
+
+// Clamp limits head to the hunk that holds anchor, so the rows between them
+// never cross a hunk header and a selection stays one contiguous range.
+func Clamp(m *diffmodel.Model, unified bool, anchor, head int) int {
+	n := m.Rows(unified)
+	header := func(i int) bool {
+		if unified {
+			return m.Uni[i].Header != ""
+		}
+		return m.Side[i].Header != ""
+	}
+	for i := max(anchor+1, 0); i <= head && i < n; i++ {
+		if header(i) {
+			return i - 1
+		}
+	}
+	for i := min(anchor, n-1); i > head && i >= 0; i-- {
+		if header(i) {
+			return i
+		}
+	}
+	return head
+}
+
+// Extract builds the Selection for rows anchor..head (inclusive, either
+// order) on side, limited to anchor's hunk (see Clamp). Rows with no line on
+// that side (headers, the blank half of a change) are skipped. The result is
+// empty when no row qualifies.
+func Extract(m *diffmodel.Model, unified bool, anchor, head int, side selection.Side) selection.Selection {
+	head = Clamp(m, unified, anchor, head)
+	lo, hi := min(anchor, head), max(anchor, head)
+	sel := selection.Selection{Path: m.Path, Side: side}
+	var lines []string
+	add := func(line int, text string) {
+		if line <= 0 {
+			return
+		}
+		if sel.StartLine == 0 {
+			sel.StartLine = line
+		}
+		sel.EndLine = line
+		lines = append(lines, text)
+	}
+	n := m.Rows(unified)
+	for i := max(lo, 0); i <= hi && i < n; i++ {
+		switch {
+		case unified:
+			r := m.Uni[i]
+			if side == selection.Old {
+				add(r.OldLine, r.Text)
+			} else {
+				add(r.NewLine, r.Text)
+			}
+		case side == selection.Old:
+			c := m.Side[i].Left
+			if c.Present {
+				add(c.Line, c.Text)
+			}
+		default:
+			c := m.Side[i].Right
+			if c.Present {
+				add(c.Line, c.Text)
+			}
+		}
+	}
+	if len(lines) == 0 {
+		return selection.Selection{}
+	}
+	sel.Text = strings.Join(lines, "\n")
+	return sel
+}
