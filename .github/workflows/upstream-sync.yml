@@ -1,0 +1,238 @@
+name: Upstream sync
+
+# Weekly merge of px0-ai/px0 `master` into this fork's `master`, delivered as a
+# pull request. Clean merges that pass the project checks are merged
+# automatically with a merge commit; conflicts, failing checks and changes under
+# .github/workflows/ are left for a human.
+
+on:
+  schedule:
+    - cron: '17 3 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+  issues: write
+
+concurrency:
+  group: upstream-sync
+  cancel-in-progress: false
+
+env:
+  UPSTREAM_REPO: px0-ai/px0
+  UPSTREAM_BRANCH: master
+  FORK_BRANCH: master
+
+jobs:
+  sync:
+    name: Sync from upstream
+    if: github.repository == 'mridulchills/px0'
+    runs-on: ubuntu-latest
+
+    steps:
+      # Credentials are not persisted: upstream code is built and tested below,
+      # so the token is only handed to the steps that need it.
+      - name: Checkout fork
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ env.FORK_BRANCH }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Fetch upstream and merge
+        id: merge
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          git remote add upstream "https://github.com/${UPSTREAM_REPO}.git"
+          # Branch only; never fetch or push tags.
+          git fetch --no-tags upstream "$UPSTREAM_BRANCH"
+          UP_SHA=$(git rev-parse "upstream/${UPSTREAM_BRANCH}")
+
+          if git merge-base --is-ancestor "$UP_SHA" HEAD; then
+            echo "Fork already contains ${UPSTREAM_REPO}@${UP_SHA}; nothing to do."
+            echo "state=uptodate" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          # A sync PR that is still open is waiting for a human; do not stack more.
+          OPEN_PR=$(gh pr list --state open --base "$FORK_BRANCH" --json url,headRefName \
+            --jq '[.[] | select(.headRefName | startswith("sync/upstream-"))][0].url // empty')
+          if [ -n "$OPEN_PR" ]; then
+            echo "Open sync PR already exists: $OPEN_PR; skipping."
+            echo "state=existing" >> "$GITHUB_OUTPUT"
+            echo "### Upstream sync skipped" >> "$GITHUB_STEP_SUMMARY"
+            echo "Open sync PR still waiting: $OPEN_PR" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+
+          BRANCH="sync/upstream-$(date -u +%Y-%m-%d)"
+          if git ls-remote --exit-code --heads origin "$BRANCH" >/dev/null 2>&1; then
+            BRANCH="${BRANCH}-${UP_SHA:0:7}"
+          fi
+
+          # Upstream changes to workflow files cannot be pushed with GITHUB_TOKEN.
+          MERGE_BASE=$(git merge-base HEAD "$UP_SHA")
+          WF_FILES=$(git diff --name-only "$MERGE_BASE" "$UP_SHA" -- .github/workflows)
+
+          {
+            echo "branch=$BRANCH"
+            echo "up_sha=$UP_SHA"
+            echo "workflow_changed=$([ -n "$WF_FILES" ] && echo true || echo false)"
+          } >> "$GITHUB_OUTPUT"
+          printf '%s\n' "$WF_FILES" > "$RUNNER_TEMP/workflow-files.txt"
+
+          git checkout -b "$BRANCH"
+          if git merge --no-ff --no-edit \
+              -m "Merge ${UPSTREAM_REPO} ${UPSTREAM_BRANCH} ($(date -u +%Y-%m-%d))" "$UP_SHA"; then
+            echo "state=clean" >> "$GITHUB_OUTPUT"
+          else
+            git diff --name-only --diff-filter=U > "$RUNNER_TEMP/conflicts.txt"
+            git merge --abort
+            # Publish upstream master itself so GitHub shows the conflict.
+            git reset --hard "$UP_SHA"
+            echo "state=conflict" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Setup Go
+        if: steps.merge.outputs.state == 'clean'
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: 'go.mod'
+          cache: true
+
+      - name: Setup Node.js
+        if: steps.merge.outputs.state == 'clean'
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      # Failures are recorded, not raised, so the publish step can open the PR
+      # and say which check failed.
+      - name: Run checks
+        id: checks
+        if: steps.merge.outputs.state == 'clean'
+        run: |
+          set +e
+          failed=""
+          run_check() {
+            name="$1"; shift
+            echo "::group::$name"
+            "$@"
+            rc=$?
+            echo "::endgroup::"
+            if [ "$rc" -ne 0 ]; then
+              echo "::error::$name failed (exit $rc)"
+              failed="$name"
+              return 1
+            fi
+          }
+          run_check "make check" make check \
+            && run_check "go test ./..." go test ./...
+          echo "failed=$failed" >> "$GITHUB_OUTPUT"
+          exit 0
+
+      - name: Publish sync branch and pull request
+        if: steps.merge.outputs.state == 'clean' || steps.merge.outputs.state == 'conflict'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          STATE: ${{ steps.merge.outputs.state }}
+          BRANCH: ${{ steps.merge.outputs.branch }}
+          UP_SHA: ${{ steps.merge.outputs.up_sha }}
+          WORKFLOW_CHANGED: ${{ steps.merge.outputs.workflow_changed }}
+          FAILED_CHECK: ${{ steps.checks.outputs.failed }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+
+          TODAY=$(date -u +%Y-%m-%d)
+
+          open_manual_issue() {
+            # $1 = reason paragraph
+            title="Upstream sync needs a manual merge (${TODAY})"
+            existing=$(gh issue list --state open --search "\"Upstream sync needs a manual merge\" in:title" \
+              --json url --jq '.[0].url // empty')
+            body=$(printf '%s\n\n%s\n\n%s\n' \
+              "$1" \
+              "Upstream commit: https://github.com/${UPSTREAM_REPO}/commit/${UP_SHA}" \
+              "Workflow run: ${RUN_URL}")
+            body="${body}"$'\n\n'"To merge by hand:"$'\n'
+            body="${body}"$'\n''```sh'
+            body="${body}"$'\n'"git remote add upstream https://github.com/${UPSTREAM_REPO}.git  # once"
+            body="${body}"$'\n'"git fetch --no-tags upstream ${UPSTREAM_BRANCH}"
+            body="${body}"$'\n'"git checkout -b sync/upstream-${TODAY} origin/${FORK_BRANCH}"
+            body="${body}"$'\n'"git merge --no-ff upstream/${UPSTREAM_BRANCH}"
+            body="${body}"$'\n'"git push origin sync/upstream-${TODAY}"
+            body="${body}"$'\n''```'
+            if [ -n "$existing" ]; then
+              gh issue comment "$existing" --body "$body"
+              echo "Updated existing issue: $existing"
+            else
+              gh issue create --title "$title" --body "$body"
+            fi
+            {
+              echo "### Upstream sync needs a manual merge"
+              echo "$1"
+            } >> "$GITHUB_STEP_SUMMARY"
+          }
+
+          if [ "$WORKFLOW_CHANGED" = "true" ]; then
+            files=$(sed 's/^/- `/; s/$/`/' "$RUNNER_TEMP/workflow-files.txt")
+            open_manual_issue "This week's upstream changes touch files under \`.github/workflows/\`, which the default \`GITHUB_TOKEN\` cannot push:"$'\n\n'"${files}"
+            exit 0
+          fi
+
+          # Push only the sync branch; never tags.
+          AUTH=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)
+          echo "::add-mask::$AUTH"
+          if ! push_out=$(git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic ${AUTH}" \
+              push origin "HEAD:refs/heads/${BRANCH}" 2>&1); then
+            echo "$push_out"
+            if echo "$push_out" | grep -qi 'workflow'; then
+              open_manual_issue "Pushing the sync branch was rejected because it changes workflow files, which the default \`GITHUB_TOKEN\` cannot push."
+              exit 0
+            fi
+            exit 1
+          fi
+
+          if [ "$STATE" = "conflict" ]; then
+            summary="Upstream \`${UPSTREAM_REPO}@${UPSTREAM_BRANCH}\` conflicts with this fork's changes. This branch is upstream \`${UPSTREAM_BRANCH}\` itself so GitHub shows the conflict."
+          else
+            summary="Merge commit of upstream \`${UPSTREAM_REPO}@${UPSTREAM_BRANCH}\` (${UP_SHA:0:7}) into \`${FORK_BRANCH}\`."
+          fi
+          pr_body="${summary}"$'\n\n'"Opened by the weekly upstream sync workflow: ${RUN_URL}"$'\n\n'"Merge with a merge commit; do not squash or rebase, so upstream history stays intact."
+
+          if ! pr_url=$(gh pr create --base "$FORK_BRANCH" --head "$BRANCH" \
+              --title "Sync upstream ${UPSTREAM_REPO} ${UPSTREAM_BRANCH} (${TODAY})" \
+              --body "$pr_body" 2>&1); then
+            echo "$pr_url"
+            open_manual_issue "Branch \`${BRANCH}\` was pushed but the pull request could not be created (check that Settings > Actions > General > \"Allow GitHub Actions to create and approve pull requests\" is enabled):"$'\n\n'"\`\`\`"$'\n'"${pr_url}"$'\n'"\`\`\`"
+            exit 0
+          fi
+          echo "PR: $pr_url"
+          echo "### Upstream sync PR" >> "$GITHUB_STEP_SUMMARY"
+          echo "$pr_url" >> "$GITHUB_STEP_SUMMARY"
+
+          if [ "$STATE" = "conflict" ]; then
+            files=$(sed 's/^/- `/; s/$/`/' "$RUNNER_TEMP/conflicts.txt")
+            gh pr comment "$pr_url" --body "Merging upstream \`${UPSTREAM_BRANCH}\` into \`${FORK_BRANCH}\` conflicts, so a manual merge is needed. Conflicting files:"$'\n\n'"${files}"$'\n\n'"Resolve the conflicts, then merge this PR with a merge commit. This workflow will not merge it."
+            exit 0
+          fi
+
+          if [ -n "$FAILED_CHECK" ]; then
+            gh pr comment "$pr_url" --body "Check failed: \`${FAILED_CHECK}\`. Not merging automatically. See ${RUN_URL} for the log. Fix on this branch or resolve manually, then merge with a merge commit."
+            exit 0
+          fi
+
+          if ! merge_out=$(gh pr merge "$pr_url" --merge --delete-branch 2>&1); then
+            echo "$merge_out"
+            gh pr comment "$pr_url" --body "Checks passed but the automatic merge failed:"$'\n\n'"\`\`\`"$'\n'"${merge_out}"$'\n'"\`\`\`"$'\n\n'"Merge manually with a merge commit."
+          fi
