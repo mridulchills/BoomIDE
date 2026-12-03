@@ -60,8 +60,11 @@ func TestTUIEngineOverHTTP(t *testing.T) {
 	}
 	// The engine scans in the background and announces the changes on the stream.
 	var snap engine.Snapshot
-	for snap = range ch {
-		if len(snap.Changes) > 0 {
+	for u := range ch {
+		if u.Err != nil {
+			t.Fatalf("change stream: %v", u.Err)
+		}
+		if snap = u.Snapshot; len(snap.Changes) > 0 {
 			break
 		}
 	}
@@ -115,8 +118,11 @@ func TestTUIEngineOverHTTP(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, "later.txt"), []byte("x\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	for s := range ch {
-		if _, ok := s.Find(engine.Key{Path: "later.txt", Group: engine.Untracked}); ok {
+	for u := range ch {
+		if u.Err != nil {
+			t.Fatalf("change stream: %v", u.Err)
+		}
+		if _, ok := u.Snapshot.Find(engine.Key{Path: "later.txt", Group: engine.Untracked}); ok {
 			return
 		}
 	}
