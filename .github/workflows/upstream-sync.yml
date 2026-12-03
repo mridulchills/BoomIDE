@@ -1,0 +1,162 @@
+name: Upstream sync
+
+# Weekly merge of px0-ai/px0 `master` into this fork's `master` through one
+# standing pull request whose head is upstream `master` itself, so later weeks
+# land in it with no push. Each run merges upstream into a local copy of
+# `master`. When that merge is clean, touches nothing under .github/workflows/
+# and passes the project checks, the pull request is merged with a merge
+# commit. Otherwise the run comments why and leaves it open; the next run
+# checks again from scratch.
+
+on:
+  schedule:
+    - cron: '17 3 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: upstream-sync
+  cancel-in-progress: false
+
+env:
+  UPSTREAM_REPO: px0-ai/px0
+  UPSTREAM_BRANCH: master
+  FORK_BRANCH: master
+
+jobs:
+  sync:
+    name: Sync from upstream
+    if: github.repository == 'mridulchills/px0'
+    runs-on: ubuntu-latest
+
+    steps:
+      # Credentials are not persisted: upstream code is built and tested below,
+      # so the token is only handed to the steps that need it.
+      - name: Checkout fork
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ env.FORK_BRANCH }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Fetch upstream and merge
+        id: merge
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          git remote add upstream "https://github.com/${UPSTREAM_REPO}.git"
+          # Branch only; never fetch tags.
+          git fetch --no-tags upstream "$UPSTREAM_BRANCH"
+          UP_SHA=$(git rev-parse "upstream/${UPSTREAM_BRANCH}")
+
+          if git merge-base --is-ancestor "$UP_SHA" HEAD; then
+            echo "Fork already contains ${UPSTREAM_REPO}@${UP_SHA}; nothing to do."
+            exit 0
+          fi
+
+          PR=$(gh pr list --state open --base "$FORK_BRANCH" \
+            --json url,headRefName,isCrossRepository,headRepositoryOwner \
+            --jq "[.[] | select(.isCrossRepository
+                and .headRepositoryOwner.login == \"${UPSTREAM_REPO%%/*}\"
+                and .headRefName == \"${UPSTREAM_BRANCH}\")][0].url // empty")
+          if [ -z "$PR" ]; then
+            PR=$(gh pr create --base "$FORK_BRANCH" --head "${UPSTREAM_REPO%%/*}:${UPSTREAM_BRANCH}" \
+              --no-maintainer-edit --title "Sync upstream ${UPSTREAM_REPO} ${UPSTREAM_BRANCH}" \
+              --body "This pull request is upstream \`${UPSTREAM_REPO}@${UPSTREAM_BRANCH}\` itself, so it picks up later upstream changes. The weekly upstream sync workflow merges it when it merges cleanly, touches nothing under \`.github/workflows/\` and passes the checks; otherwise it comments why."$'\n\n'"Merge with a merge commit; do not squash or rebase, so upstream history stays intact.")
+          fi
+          echo "PR: $PR"
+          {
+            echo "pr=$PR"
+            echo "up_sha=$UP_SHA"
+          } >> "$GITHUB_OUTPUT"
+
+          # GITHUB_TOKEN cannot change workflow files, so it cannot merge these.
+          WF_FILES=$(git log --format= --name-only "HEAD..${UP_SHA}" -- .github/workflows | sort -u)
+          if [ -n "$WF_FILES" ]; then
+            files=$(printf '%s\n' "$WF_FILES" | sed 's/^/- `/; s/$/`/')
+            gh pr comment "$PR" --body "Upstream \`${UPSTREAM_REPO}@${UP_SHA:0:7}\` changes files under \`.github/workflows/\`, which the default \`GITHUB_TOKEN\` cannot change, so a manual merge is needed:"$'\n\n'"${files}"$'\n\n'"Merge this pull request by hand with a merge commit. Run: ${RUN_URL}"
+            exit 0
+          fi
+
+          if ! git merge --no-ff --no-edit "$UP_SHA"; then
+            files=$(git diff --name-only --diff-filter=U | sed 's/^/- `/; s/$/`/')
+            git merge --abort
+            gh pr comment "$PR" --body "Merging upstream \`${UPSTREAM_REPO}@${UP_SHA:0:7}\` into \`${FORK_BRANCH}\` conflicts with this fork's changes, so a manual merge is needed. Conflicting files:"$'\n\n'"${files}"$'\n\n'"Merge it by hand with a merge commit and resolve the conflicts. Run: ${RUN_URL}"
+            exit 0
+          fi
+
+          echo "state=clean" >> "$GITHUB_OUTPUT"
+
+      - name: Setup Go
+        if: steps.merge.outputs.state == 'clean'
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: 'go.mod'
+          cache: true
+
+      - name: Setup Node.js
+        if: steps.merge.outputs.state == 'clean'
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      # build-web.js bundles with Bun when present; its Node fallback rejects upstream's duplicate top-level names.
+      - name: Setup Bun
+        if: steps.merge.outputs.state == 'clean'
+        uses: oven-sh/setup-bun@v2
+
+      # Failures are recorded, not raised, so the last step can say which check
+      # failed on the pull request.
+      - name: Run checks
+        id: checks
+        if: steps.merge.outputs.state == 'clean'
+        run: |
+          set +e
+          failed=""
+          run_check() {
+            name="$1"; shift
+            echo "::group::$name"
+            "$@"
+            rc=$?
+            echo "::endgroup::"
+            if [ "$rc" -ne 0 ]; then
+              echo "::error::$name failed (exit $rc)"
+              failed="$name"
+              return 1
+            fi
+          }
+          run_check "bundle web assets" node ./scripts/build-web.js \
+            && run_check "go build" go build -trimpath -o px0 . \
+            && run_check "go test ./..." go test ./...
+          echo "failed=$failed" >> "$GITHUB_OUTPUT"
+          exit 0
+
+      - name: Merge pull request
+        if: steps.merge.outputs.state == 'clean'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          PR: ${{ steps.merge.outputs.pr }}
+          UP_SHA: ${{ steps.merge.outputs.up_sha }}
+          FAILED_CHECK: ${{ steps.checks.outputs.failed }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+
+          if [ -n "$FAILED_CHECK" ]; then
+            gh pr comment "$PR" --body "Check failed on upstream \`${UPSTREAM_REPO}@${UP_SHA:0:7}\` merged into \`${FORK_BRANCH}\`: \`${FAILED_CHECK}\`. Not merging automatically. See ${RUN_URL} for the log."
+            exit 0
+          fi
+
+          # Merge only the upstream commit that was checked.
+          gh pr merge "$PR" --merge --match-head-commit "$UP_SHA"
