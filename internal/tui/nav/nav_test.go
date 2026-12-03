@@ -372,3 +372,48 @@ func TestSearchTruncatedAndPaste(t *testing.T) {
 	h.must("limit reached")
 	h.must("1 match in 1 file")
 }
+
+func TestFinderEnterWaitsForTheQueryItAccepts(t *testing.T) {
+	h := newHarness(t, projectFiles())
+	h.start(140, 40)
+	h.press("cmd+p")
+	h.waitFor("README.md")
+	x, y, _, _ := h.m.PanelRect()
+	h.files.FindDelay = 100 * time.Millisecond
+	for _, r := range "text" {
+		h.send(keyMsg(string(r)))
+	}
+	// The rows on screen still answer the empty query: neither a click on
+	// one nor Enter may open it.
+	h.send(tea.MouseClickMsg{X: x + 5, Y: y + 2, Button: tea.MouseLeft})
+	h.send(keyMsg("enter"))
+	h.waitFor("Ln 1/4")
+	h.must(" src/util/text.go")
+	h.press("esc") // back to the finder, showing the answer to its query
+	h.must("❯ text")
+	if len(h.finder.res) != 1 || h.finder.res[0].Path != "src/util/text.go" {
+		t.Errorf("finder after esc shows %v", h.finder.res)
+	}
+}
+
+func TestSearchEnterWaitsForThePendingSearch(t *testing.T) {
+	h := newHarness(t, projectFiles())
+	h.start(140, 40)
+	h.press("cmd+shift+f")
+	h.typeText("main")
+	h.waitFor("matches in")
+	x, y, _, _ := h.m.PanelRect()
+	for range "main" {
+		h.send(keyMsg("backspace"))
+	}
+	for _, r := range "tracked" {
+		h.send(keyMsg(string(r)))
+	}
+	// Inside the debounce the rows are the ones found for "main".
+	h.send(tea.MouseClickMsg{X: x + 5, Y: y + 3, Button: tea.MouseLeft})
+	h.send(keyMsg("enter"))
+	h.waitFor("Ln 4/4")
+	h.must(" src/util/text.go")
+	h.press("esc")
+	h.must("1 match in 1 file")
+}

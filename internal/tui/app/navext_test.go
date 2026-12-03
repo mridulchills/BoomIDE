@@ -5,6 +5,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
+	"px0/internal/tui/engine"
 	"px0/internal/tui/keymap"
 	"px0/internal/tui/selection"
 	"px0/internal/tui/theme"
@@ -108,6 +109,45 @@ func TestLocationIsFileAndCursorLine(t *testing.T) {
 	h.key("j")
 	if _, line, _ := h.m.Location(); line != 2 {
 		t.Errorf("line = %d, want 2", line)
+	}
+}
+
+func TestLocationOnOldOnlyRowsIsACurrentFileLine(t *testing.T) {
+	first := []engine.Row{{Kind: engine.Context, OldLine: 1, NewLine: 1, Text: "package main"}}
+	for i := 2; i <= 21; i++ {
+		first = append(first, engine.Row{Kind: engine.Add, NewLine: i, Text: "added"})
+	}
+	second := []engine.Row{
+		{Kind: engine.Del, OldLine: 50, Text: "gone 1"},
+		{Kind: engine.Del, OldLine: 51, Text: "gone 2"},
+		{Kind: engine.Context, OldLine: 52, NewLine: 72, Text: "kept"},
+		{Kind: engine.Del, OldLine: 53, Text: "last line, gone"},
+	}
+	c := engine.Change{Path: "d.go", Group: engine.Unstaged, Status: "M"}
+	diff := engine.FileDiff{Path: "d.go", Hunks: []engine.Hunk{
+		{OldStart: 1, NewStart: 1, Rows: first},
+		{OldStart: 50, NewStart: 72, Rows: second},
+	}}
+	f := engine.NewFake(engine.Meta{Name: "demo", Root: "/demo", Git: true, Ready: true},
+		engine.Snapshot{Git: true, Changes: []engine.Change{c}}, map[engine.Key]engine.FileDiff{c.Key(): diff})
+	h := newHarness(t, f, Config{})
+	h.start(140, 30)
+	h.key("tab")
+	for _, mode := range []string{"side-by-side", "unified"} {
+		check := func(where string) {
+			t.Helper()
+			if path, line, ok := h.m.Location(); !ok || path != "d.go" || line != 72 {
+				t.Errorf("%s, %s: location = %q %d %v, want d.go 72", mode, where, path, line, ok)
+			}
+		}
+		h.key("g")
+		h.key("n")
+		check("second hunk header")
+		h.key("j")
+		check("first deletion")
+		h.key("G")
+		check("deletion at the end of the file")
+		h.key("v")
 	}
 }
 

@@ -1,6 +1,7 @@
 package nav
 
 import (
+	"context"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -11,6 +12,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 
 	"px0/internal/tui/app"
+	"px0/internal/tui/engine"
 )
 
 func TestEditFromDiffOpensEditorAtLineAndRefreshes(t *testing.T) {
@@ -121,5 +123,31 @@ func TestEditorRunDirect(t *testing.T) {
 	d := newEditor(Options{})
 	if d.lookPath == nil || d.exec == nil {
 		t.Error("defaults not set")
+	}
+}
+
+// metaCounter counts the engine's Meta calls.
+type metaCounter struct {
+	engine.Client
+	n int
+}
+
+func (c *metaCounter) Meta(ctx context.Context) (engine.Meta, error) {
+	c.n++
+	return c.Client.Meta(ctx)
+}
+
+func TestEditAsksTheEngineForTheRootOnce(t *testing.T) {
+	h := newHarness(t, projectFiles())
+	openMain(h)
+	mc := &metaCounter{Client: h.eng}
+	h.viewer.hb.eng = mc
+	h.press("e")
+	h.press("e")
+	if mc.n != 1 {
+		t.Errorf("Meta calls = %d, want 1", mc.n)
+	}
+	if len(h.execd) != 2 || h.execd[1].Dir != h.root {
+		t.Fatalf("commands = %v", h.execd)
 	}
 }
