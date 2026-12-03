@@ -26,8 +26,7 @@ type harness struct {
 	files *engine.NavFake
 	eng   *engine.Fake
 	root  string
-	execd []*exec.Cmd // commands handed to the "terminal"
-	env   map[string]string
+	execd []*exec.Cmd     // commands handed to the "terminal"
 	found map[string]bool // binaries that exist
 
 	finder *finder
@@ -69,10 +68,9 @@ func newHarness(t testing.TB, files map[string][]string) *harness {
 		{Path: "gone.go", Group: engine.Unstaged}:     {Path: "gone.go"},
 	})
 	h := &harness{t: t, msgs: make(chan tea.Msg, 256), files: engine.NewNavFake(files), eng: eng, root: root,
-		env: map[string]string{}, found: map[string]bool{"nvim": true, "vim": true}}
+		found: map[string]bool{"nvim": true}}
 	cfg := app.Config{Engine: eng, PollInterval: -1}
 	InstallWith(&cfg, h.files, Options{
-		Getenv: func(k string) string { return h.env[k] },
 		LookPath: func(b string) (string, error) {
 			if h.found[b] {
 				return "/usr/bin/" + b, nil

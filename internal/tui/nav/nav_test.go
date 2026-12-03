@@ -28,7 +28,7 @@ func TestInstallRegistersKeysAndHelp(t *testing.T) {
 	h.start(140, 40)
 	h.press("?")
 	h.must("Anywhere") // draws once, so the help knows its own length
-	for _, want := range []string{"open a file by name", "search the workspace", "view the current file", "edit the current file in $EDITOR", "⌘p", "⇧⌘f"} {
+	for _, want := range []string{"open a file by name", "search the workspace", "view the current file", "edit the current file in Neovim", "⌘p", "⇧⌘f"} {
 		h.must(want)
 	}
 	for i := 0; i < 90; i++ {

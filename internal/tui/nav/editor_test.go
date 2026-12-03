@@ -34,30 +34,15 @@ func TestEditFromDiffOpensEditorAtLineAndRefreshes(t *testing.T) {
 	}
 }
 
-func TestEditHonoursEditorEnvWithArguments(t *testing.T) {
-	h := newHarness(t, projectFiles())
-	h.env["EDITOR"] = "vim -u NONE"
-	openMain(h)
-	h.press("e")
-	wantArgs := []string{"vim", "-u", "NONE", "+40", filepath.Join(h.root, "src/main.go")}
-	if len(h.execd) != 1 || !reflect.DeepEqual(h.execd[0].Args, wantArgs) {
-		t.Fatalf("command = %v, want %v", h.execd, wantArgs)
-	}
-}
-
 func TestEditMissingEditorIsReportedInFooter(t *testing.T) {
 	h := newHarness(t, projectFiles())
 	h.found = map[string]bool{}
 	openMain(h)
 	h.press("e")
-	h.waitFor(`editor "nvim" not found: install it or set $EDITOR`)
+	h.waitFor(`editor "nvim" not found: install Neovim to edit files`)
 	if len(h.execd) != 0 {
 		t.Fatal("no editor should have started")
 	}
-	h.env["EDITOR"] = "emacs"
-	h.press("j")
-	h.press("e")
-	h.waitFor(`editor "emacs" not found`)
 }
 
 func TestEditDeletedFileIsReported(t *testing.T) {
@@ -108,16 +93,20 @@ func TestEditorRunDirect(t *testing.T) {
 		t.Fatal(err)
 	}
 	var got *tea.Msg
+	var ran *exec.Cmd
 	e := newEditor(Options{
-		Getenv:   func(string) string { return "" },
 		LookPath: func(string) (string, error) { return "/bin/x", nil },
 		Exec: func(c *exec.Cmd, cb tea.ExecCallback) tea.Cmd {
+			ran = c
 			return func() tea.Msg { m := cb(os.ErrClosed); got = &m; return m }
 		},
 	})
-	cmd, msg := e.run(dir, "a.go", 0) // line 0: no +N argument
+	cmd, msg := e.run(dir, "a.go", 1)
 	if msg != "" || cmd == nil {
 		t.Fatalf("run = %v, %q", cmd, msg)
+	}
+	if want := []string{"nvim", "+1", filepath.Join(dir, "a.go")}; !reflect.DeepEqual(ran.Args, want) {
+		t.Errorf("command = %v, want %v", ran.Args, want)
 	}
 	r := cmd().(app.RefreshMsg)
 	if !strings.Contains(r.Notice, "nvim exited") || got == nil {
@@ -130,7 +119,7 @@ func TestEditorRunDirect(t *testing.T) {
 	}
 	// The real defaults are in place when nothing is injected.
 	d := newEditor(Options{})
-	if d.getenv == nil || d.lookPath == nil || d.exec == nil {
+	if d.lookPath == nil || d.exec == nil {
 		t.Error("defaults not set")
 	}
 }
