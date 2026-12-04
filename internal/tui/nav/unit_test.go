@@ -77,6 +77,13 @@ func TestInputEditing(t *testing.T) {
 	if in.paste("") {
 		t.Error("empty paste changes nothing")
 	}
+	in.Set("")
+	if !in.paste("\x1b[1mbold\x07") || in.Value() != "[1mbold" {
+		t.Errorf("pasted control characters kept: %q", in.Value())
+	}
+	if in.paste("\x1b\x07") {
+		t.Error("a paste of control characters only changes nothing")
+	}
 }
 
 func TestInputView(t *testing.T) {

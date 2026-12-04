@@ -10,6 +10,7 @@ import (
 
 	"px0/internal/tui/app"
 	"px0/internal/tui/codeview"
+	"px0/internal/tui/diffmodel"
 	"px0/internal/tui/engine"
 	"px0/internal/tui/selection"
 	"px0/internal/tui/theme"
@@ -416,7 +417,7 @@ func centered(text string, width, height int, th theme.Theme) []string {
 	for i := range rows {
 		rows[i] = blank
 	}
-	text = ansi.Truncate(text, width, "…")
+	text = ansi.Truncate(diffmodel.ExpandTabs(text), width, "…")
 	pad := max((width-ansi.StringWidth(text))/2, 0)
 	line := strings.Repeat(" ", pad) + text
 	rows[height/2] = theme.Paint(line+strings.Repeat(" ", max(width-ansi.StringWidth(line), 0)), th.Subtext, th.Base, false)
@@ -429,7 +430,7 @@ func (v *viewer) title(width int, th theme.Theme) string {
 		right = fmt.Sprintf("%s  %d lines ", v.lang, v.total)
 		right = strings.TrimLeft(right, " ")
 	}
-	name := ansi.Truncate(" "+v.path, max(width-ansi.StringWidth(right)-1, 0), "…")
+	name := ansi.Truncate(" "+diffmodel.ExpandTabs(v.path), max(width-ansi.StringWidth(right)-1, 0), "…")
 	gap := strings.Repeat(" ", max(width-ansi.StringWidth(name)-ansi.StringWidth(right), 0))
 	return theme.Paint(name+gap+right, th.Text, th.Mantle, true)
 }
@@ -446,6 +447,7 @@ func (v *viewer) footer(width int, th theme.Theme) string {
 	case v.loaded && v.total > 0:
 		right, fg = fmt.Sprintf("Ln %d/%d ", v.cur+1, v.total), th.Subtext
 	}
+	right = diffmodel.ExpandTabs(right)
 	rw := ansi.StringWidth(right)
 	hints = ansi.Truncate(hints, max(width-rw, 0), "…")
 	gap := strings.Repeat(" ", max(width-ansi.StringWidth(hints)-rw, 0))

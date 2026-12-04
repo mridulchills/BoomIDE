@@ -11,6 +11,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"px0/internal/tui/app"
+	"px0/internal/tui/diffmodel"
 	"px0/internal/tui/engine"
 	"px0/internal/tui/theme"
 )
@@ -338,7 +339,7 @@ func (s *search) summary(width int, th theme.Theme) string {
 		}
 		fg = th.Green
 	}
-	text = ansi.Truncate(" "+text, width, "…")
+	text = ansi.Truncate(" "+diffmodel.ExpandTabs(text), width, "…")
 	return theme.Paint(text+strings.Repeat(" ", max(width-ansi.StringWidth(text), 0)), fg, th.Mantle, false)
 }
 
@@ -359,7 +360,7 @@ func (s *search) row(r srow, cursor bool, width int, th theme.Theme) string {
 	}
 	var line string
 	if r.header() {
-		line = theme.Paint(" ▾ "+f.Path, th.Blue, bg, true) + theme.Paint(fmt.Sprintf("  %d", len(f.Hits)), th.Overlay, bg, false)
+		line = theme.Paint(" ▾ "+diffmodel.ExpandTabs(f.Path), th.Blue, bg, true) + theme.Paint(fmt.Sprintf("  %d", len(f.Hits)), th.Overlay, bg, false)
 	} else {
 		h := f.Hits[r.hit]
 		num := fmt.Sprintf("%5d ", h.Line)
@@ -368,9 +369,9 @@ func (s *search) row(r srow, cursor bool, width int, th theme.Theme) string {
 			marker = " ▸ "
 		}
 		line = theme.Paint(marker, th.Mauve, bg, true) + theme.Paint(num, th.GutterFg, bg, false) +
-			theme.Paint(strings.ReplaceAll(h.Pre, "\t", " "), th.Text, bg, false) +
-			theme.Paint(strings.ReplaceAll(h.Mid, "\t", " "), th.Crust, th.Yellow, true) +
-			theme.Paint(strings.ReplaceAll(h.Post, "\t", " "), th.Text, bg, false)
+			theme.Paint(diffmodel.ExpandTabs(h.Pre), th.Text, bg, false) +
+			theme.Paint(diffmodel.ExpandTabs(h.Mid), th.Crust, th.Yellow, true) +
+			theme.Paint(diffmodel.ExpandTabs(h.Post), th.Text, bg, false)
 	}
 	line = ansi.Truncate(line, width, "…")
 	return line + theme.Paint(strings.Repeat(" ", max(width-ansi.StringWidth(line), 0)), nil, bg, false)

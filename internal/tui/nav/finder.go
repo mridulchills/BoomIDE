@@ -10,6 +10,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"px0/internal/tui/app"
+	"px0/internal/tui/diffmodel"
 	"px0/internal/tui/engine"
 	"px0/internal/tui/theme"
 )
@@ -136,6 +137,9 @@ func (f *finder) key(k tea.KeyPressMsg, h app.Host) tea.Cmd {
 		return cmd
 	}
 	n := len(f.res)
+	if f.pending() {
+		n = 0
+	}
 	switch act {
 	case PickClose:
 		h.ClosePanel()
@@ -251,7 +255,7 @@ func (f *finder) status(width int, th theme.Theme) string {
 		}
 	}
 	text += "  ·  ⏎ open · tab results · esc close"
-	text = ansi.Truncate(text, width, "…")
+	text = ansi.Truncate(diffmodel.ExpandTabs(text), width, "…")
 	return theme.Paint(text+strings.Repeat(" ", max(width-ansi.StringWidth(text), 0)), fg, th.Mantle, false)
 }
 
@@ -282,7 +286,7 @@ func finderRow(r engine.FindResult, width int, cursor, listFocus bool, th theme.
 		if end <= runStart {
 			return
 		}
-		seg := r.Path[runStart:end]
+		seg := diffmodel.ExpandTabs(r.Path[runStart:end])
 		switch runKind {
 		case 2:
 			sb.WriteString(theme.Paint(seg, th.Mauve, bg, true))

@@ -24,23 +24,25 @@ func (in *input) Set(s string) {
 	in.pos = len(in.text)
 }
 
-func (in *input) insert(s string) {
-	rs := []rune(s)
+// insert adds s at the cursor, control characters dropped, and reports
+// whether the text changed.
+func (in *input) insert(s string) bool {
+	rs := []rune(strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return -1
+		}
+		return r
+	}, s))
 	in.text = append(in.text[:in.pos], append(rs, in.text[in.pos:]...)...)
 	in.pos += len(rs)
+	return len(rs) > 0
 }
 
 // edit applies a key press. changed reports that the text changed; handled
 // that the key belonged to the field (so the caller should not act on it).
 func (in *input) edit(k tea.KeyPressMsg) (changed, handled bool) {
 	if k.Text != "" && k.Mod&(tea.ModCtrl|tea.ModAlt|tea.ModSuper|tea.ModMeta) == 0 {
-		in.insert(strings.Map(func(r rune) rune {
-			if unicode.IsControl(r) {
-				return -1
-			}
-			return r
-		}, k.Text))
-		return true, true
+		return in.insert(k.Text), true
 	}
 	switch k.String() {
 	case "backspace":
@@ -92,12 +94,7 @@ func (in *input) edit(k tea.KeyPressMsg) (changed, handled bool) {
 // paste inserts pasted text (newlines become spaces) and reports whether the
 // field changed.
 func (in *input) paste(s string) bool {
-	s = strings.NewReplacer("\r\n", " ", "\n", " ", "\r", " ", "\t", " ").Replace(s)
-	if s == "" {
-		return false
-	}
-	in.insert(s)
-	return true
+	return in.insert(strings.NewReplacer("\r\n", " ", "\n", " ", "\r", " ", "\t", " ").Replace(s))
 }
 
 // view draws the field in width cells: a prompt, the text with a block cursor
