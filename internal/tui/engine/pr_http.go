@@ -80,16 +80,22 @@ func (p *PRHTTP) call(ctx context.Context, method, path string, q url.Values, in
 // reply, or the status line when the body is something else.
 func errorText(resp *http.Response) string {
 	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+	if s := bodyErrorText(raw); s != "" {
+		return s
+	}
+	return resp.Status
+}
+
+// bodyErrorText is errorText for a body already read: the JSON error message
+// or the trimmed body, empty when there is neither.
+func bodyErrorText(raw []byte) string {
 	var e struct {
 		Error string `json:"error"`
 	}
 	if json.Unmarshal(raw, &e) == nil && e.Error != "" {
 		return StripControl(e.Error)
 	}
-	if s := strings.TrimSpace(string(raw)); s != "" {
-		return StripControl(s)
-	}
-	return resp.Status
+	return StripControl(strings.TrimSpace(string(raw)))
 }
 
 // List implements PRAPI.

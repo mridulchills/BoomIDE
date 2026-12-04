@@ -20,7 +20,13 @@ type Pane struct {
 
 // Process is a process in a pane's foreground.
 type Process struct {
+	PID  int
 	Argv []string
+	CWD  string // the process's working directory; empty when herdr did not report it
+	// PGID is the pane's foreground process group id, the same for every
+	// process listed for the pane. The group leader is the process whose PID
+	// equals it.
+	PGID int
 }
 
 // Client is what px0 needs from herdr.

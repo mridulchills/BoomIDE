@@ -202,7 +202,7 @@ func TestStartCommandRunsPx0(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if s := string(out); !strings.Contains(s, "boom") || !strings.Contains(s, "px0 exited with status 3") {
+		if s := string(out); !strings.Contains(s, "boom") || !strings.Contains(s, "BoomIDE exited with status 3") {
 			t.Errorf("output = %q", s)
 		}
 	})
@@ -214,5 +214,47 @@ func BenchmarkToggleOpen(b *testing.B) {
 		if _, err := Toggle(f, Active{Pane: "w1:p1", CWD: "/repo"}, "/bin/px0"); err != nil {
 			b.Fatal(err)
 		}
+	}
+}
+
+func splitCWD(f *Fake) string {
+	for _, c := range f.Calls {
+		if rest, ok := strings.CutPrefix(c, "Split w1:p1 "); ok {
+			return rest
+		}
+	}
+	return "<no split>"
+}
+
+func TestToggleOpensInAgentCWD(t *testing.T) {
+	agent, other := t.TempDir(), t.TempDir()
+	panes := []Pane{{ID: "w1:p1", TabID: "w1:t1", CWD: "/primary"}}
+	procs := func(ps ...Process) *Fake {
+		return &Fake{PaneList: panes, Procs: map[string][]Process{"w1:p1": ps}}
+	}
+	missing := agent + "/gone"
+	tests := []struct {
+		name string
+		f    *Fake
+		a    Active
+		want string
+	}{
+		{"agent cwd beats pane cwd", procs(Process{PID: 10, PGID: 20, CWD: other}, Process{PID: 20, PGID: 20, CWD: agent}), Active{Pane: "w1:p1", PaneCWD: "/primary"}, agent},
+		{"no group leader: first usable cwd", procs(Process{PID: 10, PGID: 99}, Process{PID: 11, PGID: 99, CWD: agent}), Active{Pane: "w1:p1", PaneCWD: "/primary"}, agent},
+		{"no usable cwd: pane cwd", procs(Process{PID: 10, PGID: 10}, Process{PID: 11, PGID: 10, CWD: missing}), Active{Pane: "w1:p1", PaneCWD: "/primary"}, "/primary"},
+		{"leader cwd missing: next usable", procs(Process{PID: 10, PGID: 10, CWD: missing}, Process{PID: 11, PGID: 10, CWD: agent}), Active{Pane: "w1:p1", PaneCWD: "/primary"}, agent},
+		{"process info fails: pane cwd", &Fake{PaneList: panes, Err: map[string]error{"Processes": errors.New("closing")}}, Active{Pane: "w1:p1", PaneCWD: "/primary"}, "/primary"},
+		{"nothing known: inherit", procs(), Active{Pane: "w1:p1"}, ""},
+		{"explicit cwd wins", procs(Process{PID: 20, PGID: 20, CWD: agent}), Active{Pane: "w1:p1", CWD: "/explicit", PaneCWD: "/primary"}, "/explicit"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := Toggle(tc.f, tc.a, "px0"); err != nil {
+				t.Fatal(err)
+			}
+			if got := splitCWD(tc.f); got != tc.want {
+				t.Errorf("split cwd = %q, want %q", got, tc.want)
+			}
+		})
 	}
 }

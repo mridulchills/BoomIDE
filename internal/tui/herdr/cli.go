@@ -162,7 +162,12 @@ func (c *CLI) Processes(pane string) ([]Process, error) {
 	var v struct {
 		Result struct {
 			ProcessInfo struct {
-				ForegroundProcesses []struct{ Argv []string } `json:"foreground_processes"`
+				ForegroundProcessGroupID int `json:"foreground_process_group_id"`
+				ForegroundProcesses      []struct {
+					PID  int      `json:"pid"`
+					Argv []string `json:"argv"`
+					CWD  string   `json:"cwd"`
+				} `json:"foreground_processes"`
 			} `json:"process_info"`
 		}
 	}
@@ -171,7 +176,7 @@ func (c *CLI) Processes(pane string) ([]Process, error) {
 	}
 	var out []Process
 	for _, p := range v.Result.ProcessInfo.ForegroundProcesses {
-		out = append(out, Process{Argv: p.Argv})
+		out = append(out, Process{PID: p.PID, Argv: p.Argv, CWD: p.CWD, PGID: v.Result.ProcessInfo.ForegroundProcessGroupID})
 	}
 	return out, nil
 }

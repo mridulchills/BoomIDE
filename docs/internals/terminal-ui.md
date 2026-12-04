@@ -24,6 +24,9 @@ over BoomIDE's existing JSON API:
 | Changed files, staged flags, branch, ahead/behind | `/api/git/refresh`, `/api/git/stream` (SSE `git-status`) |
 | A file's diff against `HEAD` | `/api/diff` |
 | Contents of an untracked file (rendered all-added) | `/api/raw` |
+| Fuzzy file names (file finder) | `/api/find` |
+| Workspace text and regex search | `/api/search` |
+| Any file's lines, tokenized for syntax colors, in chunks | `/api/file` |
 
 The in-process loopback choice keeps the UI free of engine internals (the
 engine is `package main` and could not be imported anyway), needs no second
@@ -50,13 +53,15 @@ Each package has a small surface and tests plus a benchmark (`make verify`).
 
 | Package | Responsibility |
 | :--- | :--- |
-| `internal/tui/engine` | The `Client` interface (`Meta`, `Changes`, `Diff`, `Subscribe`), the plain data it returns, the HTTP implementation, and `Fake` for tests. `Switch` is a `Client` whose engine can be swapped. `PRAPI` (`pr*.go`) is the separate pull request interface. The only package that knows about HTTP. |
+| `internal/tui/engine` | The `Client` interface (`Meta`, `Changes`, `Diff`, `Subscribe`), the plain data it returns, the HTTP implementation, and `Fake` for tests. `Switch` is a `Client` whose engine can be swapped. `PRAPI` (`pr*.go`) is the separate pull request interface. Navigation has its own small `Navigator` interface (`Find`, `Search`, `File`) in `nav*.go`, with its own HTTP implementation and `NavFake`. The only package that knows about HTTP. |
 | `internal/tui/diffmodel` | Pure data: aligns a file's rows into side-by-side pairs and a unified list, with word-level spans for the intra-line highlight. |
 | `internal/tui/theme` | Catppuccin Mocha palette and the diff tints derived from it (line wash, stronger word emphasis, selection, hunk header). |
 | `internal/tui/keymap` | Central data-driven key table: contexts, actions, bindings, canonical key names (`cmd` is `super`), and help generation. |
 | `internal/tui/selection` | The `Selection` value (path, side, line range, text) and the `Sink` interface (`Send(selection, comment)`) with a no-op default. |
 | `internal/tui/diffview` | Draws a `diffmodel.Model` into exactly-sized rows for the viewport only, maps screen positions to rows/sides, and extracts a `Selection`. |
 | `internal/tui/filelist` | The same for the file panel: grouping, cursor movement, scrolling, hit testing. |
+| `internal/tui/codeview` | Draws source lines (the engine's token markup) with line numbers, syntax colors, cursor and selection, for the viewport only. |
+| `internal/tui/nav` | Code navigation: the file finder, workspace search, file viewer and editor hand-off, installed with `nav.Install`. Reads the engine through `engine.Navigator`. |
 | `internal/tui/app` | The Bubble Tea model: layout, input, live refresh, overlay panels, footer notices (`NoticeMsg`). |
 | `internal/tui/herdr` | Everything that talks to herdr behind a small `Client` interface: the Cmd+E toggle, the `Sink` that types into the agent pane, the message format, the `CLI` implementation and a `Fake`. |
 | `internal/tui/handoff` | The `a` key: a comment prompt panel plus the action and binding that send the selection to the agent. Wired in with `handoff.Install(&cfg)`. |
@@ -81,6 +86,42 @@ Each package has a small surface and tests plus a benchmark (`make verify`).
 - **Keyboard.** `q` quits, `?` shows help generated from the keymap. Single
   letters inside lists: `j`/`k` move, `g`/`G` jump, `n`/`N` hunks, `V` selects
   lines, `v` toggles unified, `tab` switches focus, `[`/`]` step through files.
+- **Code navigation** (`internal/tui/nav`). Keys: `cmd+p` finder, `cmd+shift+f`
+  search, `o` view the current file, `e` edit it.
+  - *File finder.* A query box over live fuzzy results from `/api/find`.
+    Each key press starts a new engine call off the update loop and cancels the
+    previous one; answers for an older query are dropped, so typing never waits.
+    While the engine is still indexing, the finder asks again every 500 ms
+    until the engine is ready, so new files appear without a key press; such a
+    refresh keeps the cursor on the file it was on, while the answer to an
+    edited query starts at the top match. Arrows or `ctrl+n`/`ctrl+p` move,
+    `enter` opens the file in the viewer, `esc` closes. Plain letters always
+    type; `tab` moves focus to the results, where `j`/`k`/`g`/`G` move and `/`
+    or `i` returns to the query.
+  - *Workspace search.* `/api/search` results grouped by file, each match with
+    its line number and the matched text highlighted. Typing waits 150 ms before
+    searching; `alt+r`, `alt+c`, `alt+w` toggle regex, case and whole word.
+    Zero results and an invalid regular expression each get their own message.
+    `enter` opens the viewer at the match's line.
+  - *File viewer.* Full screen, line numbers, syntax colors from the engine's
+    tokenized lines. The file is fetched 1,000 lines at a time, with each
+    line's raw text beside its markup, and only the chunks near the viewport
+    are kept, so a huge file costs what a screenful costs. A line whose markup
+    does not say what the raw text says is drawn from the raw text without
+    colors (`codeview.Align`): the engine's highlighter breaks lines at a lone
+    carriage return, which pushes later markup down, while line numbers and
+    search count newlines only. Wheel and keys scroll; `V` or a mouse drag
+    selects lines. The selection is a `selection.Selection`, and
+    `Host.Selection` returns it while the viewer is open, so `a` sends it to
+    the agent as in a diff (the comment box replaces the viewer). It covers
+    only loaded lines next to the cursor, so its line range always matches its
+    text. `esc` clears the selection, then returns to where you came from (the
+    finder or search with its results intact, or the diff).
+  - *Editor.* `e` suspends the UI and runs Neovim (`nvim`) on the
+    current file at the current line (`+<line>`), through Bubble Tea's process
+    exec. When the editor exits the UI resumes and re-reads the change list and
+    the open diff (and the viewer's file). A missing `nvim`, or a file that is
+    not on disk, is reported in the footer. px0 itself never writes files.
 - **Kitty keyboard protocol.** The view requests keyboard enhancements, so
   terminals that report them (Ghostty) deliver Cmd chords as `super+<key>`;
   other terminals keep working with single keys.
@@ -112,7 +153,18 @@ Later features add to the UI without editing core views:
   `app.NoticeMsg{Text: text, Reload: true}` instead, which also re-reads the
   workspace description and the open file's diff.
 - **Engine.** Everything the UI reads comes through `engine.Client`, so a
-  different backend (or a fake) is a drop-in.
+  different backend (or a fake) is a drop-in. Features that need more add their
+  own small interface beside it (navigation: `engine.Navigator`).
+- **View-style panels.** A `Panel` may also implement optional interfaces from
+  `app/navext.go`: `Fullscreen` (take the whole window instead of a box) and
+  `SelectionProvider` (supply the selection `Host.Selection` returns; the
+  viewer also runs other features' global actions, such as `a`). The
+  `Host` also implements `Locator` (file and line the reviewer is on) and
+  `Geometry` (where the open panel was drawn, to map mouse positions). The
+  app handles `RefreshMsg` (re-read changes and diff after an external edit;
+  a non-empty `Notice` is shown as a footer error notice).
+- **Help contexts.** Contexts registered later (with `keymap.Map.SetTitle` for
+  a heading) appear in the `?` overlay automatically.
 
 ## herdr integration
 
@@ -143,7 +195,7 @@ tab's panes.
 
 | Situation | What the toggle does |
 | :--- | :--- |
-| The tab has no BoomIDE pane | Splits the active pane to the right at 50% (focused, in the pane's working directory) and starts `boomide tui --herdr-origin <active pane>` there. |
+| The tab has no BoomIDE pane | Splits the active pane to the right at 50% (focused, in the directory where the pane's foreground process, the agent, works, else the pane's working directory) and starts `boomide tui --herdr-origin <active pane>` there. |
 | The tab has a BoomIDE pane, focus is in another pane | Focuses the BoomIDE pane. |
 | Focus is in the BoomIDE pane | Focuses the pane BoomIDE was opened from (the origin), if that pane still exists. |
 
@@ -217,7 +269,10 @@ How it fits together:
   branch) and serves it with the same in-process engine the browser uses, so
   the diff is the merge-base diff BoomIDE already computes.
   `engine.Switch` swaps the app's client to it and back (`Leave`, or the first
-  row of the `R` list), and closes the old engine.
+  row of the `R` list), and closes the old engine. Code navigation reads
+  through the same `Switch` (it forwards `engine.Navigator` to the current
+  engine), so while a pull request is open the finder, search, viewer and `e`
+  read its checkout; the editor's root is asked for on every use.
 - **`engine.PRAPI`** (`pr.go`, `pr_http.go`, `pr_fake.go`) is its own interface,
   not part of `engine.Client`. It reuses BoomIDE's existing endpoints:
   `/api/pr/meta`, `/api/meta` (forge block), `/api/pr/existing-comments`,
@@ -295,7 +350,7 @@ paste (the missing-token step is shown instead).
 ## Testing
 
 Unit tests use `engine.Fake`; `engine`'s HTTP client is tested against
-`httptest` servers, and `tui_cmd_test.go` runs the real engine on a temporary
-git repository through the same HTTP client the command uses. The app tests
-drive the model with real key and mouse messages through a small harness that
-runs commands the way Bubble Tea does.
+`httptest` servers, and `tui_cmd_test.go` and `tui_nav_test.go` run the real
+engine on a temporary git repository through the same HTTP clients the command
+uses. The app tests drive the model with real key and mouse messages through a
+small harness that runs commands the way Bubble Tea does.

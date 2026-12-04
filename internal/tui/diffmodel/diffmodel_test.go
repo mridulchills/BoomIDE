@@ -154,6 +154,7 @@ func TestExpandTabs(t *testing.T) {
 		"tab\there\n":       "tab here",
 		"a\x0eb":            "ab",
 		"a\u009d0;t\u009cb": "a0;tb",
+		"a\x0eb\x7fc\x01":   "abc",
 	} {
 		if got := ExpandTabs(in); got != want {
 			t.Errorf("ExpandTabs(%q) = %q, want %q", in, got, want)

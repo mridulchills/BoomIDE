@@ -174,6 +174,9 @@ func (m *Model) message(text string) []string {
 // overlay draws the open panel in a bordered box centered over rows.
 func (m *Model) overlay(rows []string) []string {
 	th := m.th
+	if full, ok := m.panel.(Fullscreen); ok && full.Fullscreen() {
+		return m.fullscreen(m.panel)
+	}
 	boxW := min(max(m.w*3/5, 44), m.w-4)
 	inner := m.panel.View(boxW-4, m.h-4, th)
 	boxH := min(max(len(inner)+2, 5), m.h-2)
@@ -195,12 +198,29 @@ func (m *Model) overlay(rows []string) []string {
 
 	x := (m.w - boxW) / 2
 	y := (m.h - boxH) / 2
+	m.panelX, m.panelY, m.panelW, m.panelH = x+3, y+1, boxW-4, boxH-2
 	for i, b := range box {
 		if y+i >= len(rows) {
 			break
 		}
 		row := rows[y+i]
 		rows[y+i] = ansi.Cut(row, 0, x) + b + ansi.Cut(row, x+boxW, m.w)
+	}
+	return rows
+}
+
+// fullscreen draws a Fullscreen panel over the whole window.
+func (m *Model) fullscreen(p Panel) []string {
+	th := m.th
+	inner := p.View(m.w, m.h, th)
+	m.panelX, m.panelY, m.panelW, m.panelH = 0, 0, m.w, m.h
+	blank := theme.Paint(strings.Repeat(" ", m.w), nil, th.Base, false)
+	rows := make([]string, m.h)
+	for i := range rows {
+		rows[i] = blank
+		if i < len(inner) {
+			rows[i] = ansi.Truncate(inner[i], m.w, "")
+		}
 	}
 	return rows
 }
