@@ -143,7 +143,7 @@ tab's panes.
 
 | Situation | What the toggle does |
 | :--- | :--- |
-| The tab has no px0 pane | Splits the active pane to the right at 50% (focused, in the pane's working directory) and starts `px0 tui --herdr-origin <active pane>` there. |
+| The tab has no px0 pane | Splits the active pane to the right at 50% (focused, in the directory where the pane's foreground process, the agent, works, else the pane's working directory) and starts `px0 tui --herdr-origin <active pane>` there. |
 | The tab has a px0 pane, focus is in another pane | Focuses the px0 pane. |
 | Focus is in the px0 pane | Focuses the pane px0 was opened from (the origin), if that pane still exists. |
 

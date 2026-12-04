@@ -44,11 +44,11 @@ func herdrCommand(args []string, getenv func(string) string, c herdr.Client, exe
 	fs := flag.NewFlagSet("px0 herdr toggle", flag.ContinueOnError)
 	fs.SetOutput(out)
 	pane := fs.String("pane", firstNonEmpty(getenv("HERDR_ACTIVE_PANE_ID"), getenv("HERDR_PANE_ID")), "pane to open px0 beside (default: the active pane)")
-	cwd := fs.String("cwd", firstNonEmpty(getenv("HERDR_ACTIVE_PANE_CWD"), ""), "directory px0 reviews (default: the pane's working directory)")
+	cwd := fs.String("cwd", "", "directory px0 reviews (default: where the pane's foreground process works, else the pane's working directory)")
 	if err := fs.Parse(args[1:]); err != nil {
 		return err
 	}
-	res, err := herdr.Toggle(c, herdr.Active{Pane: *pane, Tab: getenv("HERDR_ACTIVE_TAB_ID"), CWD: *cwd}, exe)
+	res, err := herdr.Toggle(c, herdr.Active{Pane: *pane, Tab: getenv("HERDR_ACTIVE_TAB_ID"), CWD: *cwd, PaneCWD: getenv("HERDR_ACTIVE_PANE_CWD")}, exe)
 	if err != nil {
 		return errors.Join(err, c.Notify("px0", err.Error()))
 	}
