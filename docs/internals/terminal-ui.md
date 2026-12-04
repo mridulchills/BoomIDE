@@ -116,7 +116,9 @@ Each package has a small surface and tests plus a benchmark (`make verify`).
     the one the browser UI's picker selects; with none selected the panel says
     so and you write the message yourself. `⌘⏎` or `ctrl+s` commits, `esc`
     cancels, an empty message is refused, and with nothing staged it says so
-    instead.
+    instead. While a pull request is under review, `c` in the diff comments on
+    the selection instead; `installTUIFeatures` (`tui_cmd.go`) picks between
+    the two.
   - `P` pushes (never forced) and `U` pulls (fast-forward only, never merges);
     the footer shows progress and git's own error text on failure. Git never
     prompts on the terminal: `px0 tui` sets `GIT_TERMINAL_PROMPT=0` and

@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"os"
 	"os/exec"
@@ -15,8 +16,8 @@ import (
 
 	"px0/internal/tui/app"
 	"px0/internal/tui/engine"
-	"px0/internal/tui/gitactions"
 	"px0/internal/tui/hunkpatch"
+	"px0/internal/tui/prreview"
 )
 
 // gitEnv is a temporary repository with a helper to run git in it.
@@ -578,21 +579,43 @@ func TestTUIEndpointValidation(t *testing.T) {
 	}
 }
 
-// tuiScreen runs the terminal UI with the git actions over the real engine, as
-// `px0 tui` wires them, and pumps its commands the way Bubble Tea would.
+// tuiScreen runs the terminal UI over the real engine with the features
+// `px0 tui` installs, and pumps its commands the way Bubble Tea would. Its
+// reviewer opens tuiTestPR as a fake pull request.
 type tuiScreen struct {
-	t    *testing.T
-	m    *app.Model
-	msgs chan tea.Msg
+	t        *testing.T
+	m        *app.Model
+	reviewer *prreview.Reviewer
+	msgs     chan tea.Msg
+}
+
+const tuiTestPR = "https://github.com/o/r/pull/7"
+
+// fakePROpener serves tuiTestPR from memory: one unstaged file, pr.go.
+type fakePROpener struct{}
+
+func (fakePROpener) Open(_ context.Context, url string, _ func(string)) (prreview.Session, error) {
+	if url != tuiTestPR {
+		return prreview.Session{}, fmt.Errorf("unknown pull request %s", url)
+	}
+	client := engine.NewFake(engine.Meta{Name: "pr", Git: true, Ready: true},
+		engine.Snapshot{Git: true, Changes: []engine.Change{{Path: "pr.go", Group: engine.Unstaged, Status: "M"}}},
+		map[engine.Key]engine.FileDiff{{Path: "pr.go", Group: engine.Unstaged}: {Path: "pr.go", Hunks: []engine.Hunk{{
+			OldStart: 1, NewStart: 1, Rows: []engine.Row{{Kind: engine.Add, NewLine: 1, Text: "package pr"}}}}}})
+	api := &engine.FakePR{PR: engine.PRInfo{Number: 7, Title: "Add pr", Base: "main", Head: "add-pr", WriteAccess: true}}
+	return prreview.Session{Client: client, API: api, Close: func() {}}, nil
 }
 
 func (e *gitEnv) screen() *tuiScreen {
 	e.t.Helper()
 	client := e.client()
-	cfg := app.Config{Engine: client, PollInterval: -1}
-	gitactions.Install(&cfg, client)
-	s := &tuiScreen{t: e.t, m: app.New(cfg), msgs: make(chan tea.Msg, 64)}
+	sw := engine.NewSwitch(client)
+	reviewer := prreview.New(prreview.Config{Switch: sw, Opener: fakePROpener{}})
+	cfg := app.Config{Engine: sw, PollInterval: -1}
+	installTUIFeatures(&cfg, client, reviewer)
+	s := &tuiScreen{t: e.t, m: app.New(cfg), reviewer: reviewer, msgs: make(chan tea.Msg, 64)}
 	e.t.Cleanup(s.m.Close)
+	e.t.Cleanup(reviewer.Close)
 	s.send(tea.WindowSizeMsg{Width: 200, Height: 40})
 	s.run(s.m.Init())
 	return s
@@ -678,4 +701,29 @@ func TestTUICommitWithoutAHarnessFallsBackToTyping(t *testing.T) {
 	s.waitFor("a.txt")
 	s.press("c")
 	s.waitFor("AI message unavailable: " + errAgentNone.Error() + ". Write one yourself.")
+}
+
+func TestTUICommitKeyInTheDiff(t *testing.T) {
+	isolateSettings(t)
+	s := stagedChange(t).screen()
+	s.waitFor("a.txt")
+	s.press("l") // focus the diff
+	s.press("c")
+	s.waitFor("Commit 1 staged file")
+}
+
+func TestTUICommentKeyInAPullRequestDiff(t *testing.T) {
+	isolateSettings(t)
+	s := stagedChange(t).screen()
+	s.waitFor("a.txt")
+	if _, err := s.reviewer.Open(ctx(t), tuiTestPR, nil); err != nil {
+		t.Fatal(err)
+	}
+	s.waitFor("pr.go")
+	s.press("l") // focus the diff
+	s.press("c")
+	s.waitFor("select lines first")
+	if screen := ansi.Strip(s.m.View().Content); strings.Contains(screen, "staged file") {
+		t.Fatalf("c opened the commit panel in a pull request diff:\n%s", screen)
+	}
 }

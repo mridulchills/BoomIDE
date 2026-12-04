@@ -10,6 +10,8 @@ import (
 	"strings"
 	"time"
 
+	tea "charm.land/bubbletea/v2"
+
 	"px0/internal/tui"
 	"px0/internal/tui/app"
 	"px0/internal/tui/engine"
@@ -60,9 +62,7 @@ func runTUI(args []string) {
 		Engine: sw,
 		Sink:   herdr.NewSink(herdr.NewCLI(herdr.ExecRunner(herdrBin(os.Getenv)), herdr.UnixSocket(os.Getenv("HERDR_SOCKET_PATH"))), origin),
 	}
-	handoff.Install(&cfg)
-	gitactions.Install(&cfg, local)
-	reviewer.Extend(&cfg)
+	installTUIFeatures(&cfg, local, reviewer)
 
 	if prURL != "" {
 		fmt.Fprintf(os.Stderr, "px0: opening %s\n", prURL)
@@ -80,6 +80,23 @@ func runTUI(args []string) {
 	stop()
 	if runErr != nil {
 		fatal(fmt.Errorf("tui: %w", runErr))
+	}
+}
+
+// installTUIFeatures adds the agent hand-off, the git actions on the local
+// repository and pull request review to cfg. Git and review both bind `c` in
+// the diff: it comments on the selection while a pull request is under review
+// and commits otherwise.
+func installTUIFeatures(cfg *app.Config, git engine.Git, reviewer *prreview.Reviewer) {
+	handoff.Install(cfg)
+	gitactions.Install(cfg, git)
+	reviewer.Extend(cfg)
+	comment, commit := cfg.Actions[prreview.ActComment], cfg.Actions[gitactions.Commit]
+	cfg.Actions[prreview.ActComment] = func(h app.Host) tea.Cmd {
+		if _, ok := reviewer.Active(); ok {
+			return comment(h)
+		}
+		return commit(h)
 	}
 }
 
