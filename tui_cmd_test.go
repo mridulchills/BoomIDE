@@ -175,3 +175,49 @@ func BenchmarkStartTUIEngine(b *testing.B) {
 		stop()
 	}
 }
+
+// unsetenv clears name for the rest of the test and restores it afterwards.
+func unsetenv(t *testing.T, name string) {
+	t.Helper()
+	t.Setenv(name, "")
+	os.Unsetenv(name)
+}
+
+func TestDisableGitPrompts(t *testing.T) {
+	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	t.Setenv("GIT_TERMINAL_PROMPT", "1")
+	unsetenv(t, "GIT_SSH")
+	unsetenv(t, "GIT_SSH_COMMAND")
+	root := tuiRepo(t)
+
+	disableGitPrompts(root)
+	if got := os.Getenv("GIT_TERMINAL_PROMPT"); got != "0" {
+		t.Errorf("GIT_TERMINAL_PROMPT = %q, want 0", got)
+	}
+	if got := os.Getenv("GIT_SSH_COMMAND"); got != "ssh -o BatchMode=yes" {
+		t.Errorf("GIT_SSH_COMMAND = %q", got)
+	}
+
+	t.Setenv("GIT_SSH_COMMAND", "ssh -i ~/.ssh/work")
+	disableGitPrompts(root)
+	if got := os.Getenv("GIT_SSH_COMMAND"); got != "ssh -i ~/.ssh/work" {
+		t.Errorf("a GIT_SSH_COMMAND the user set was replaced: %q", got)
+	}
+
+	unsetenv(t, "GIT_SSH_COMMAND")
+	t.Setenv("GIT_SSH", "plink")
+	disableGitPrompts(root)
+	if got, ok := os.LookupEnv("GIT_SSH_COMMAND"); ok {
+		t.Errorf("GIT_SSH_COMMAND = %q would override GIT_SSH", got)
+	}
+
+	unsetenv(t, "GIT_SSH")
+	if out, err := exec.Command("git", "-C", root, "config", "core.sshCommand", "ssh -i ~/.ssh/id_work").CombinedOutput(); err != nil {
+		t.Fatalf("git config: %v\n%s", err, out)
+	}
+	disableGitPrompts(root)
+	if got, ok := os.LookupEnv("GIT_SSH_COMMAND"); ok {
+		t.Errorf("GIT_SSH_COMMAND = %q would override core.sshCommand", got)
+	}
+}

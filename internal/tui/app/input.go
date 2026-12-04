@@ -16,6 +16,9 @@ import (
 // panel is open it owns the keyboard, except that ctrl+c always quits.
 func (m *Model) key(msg tea.KeyPressMsg) tea.Cmd {
 	k := msg.String()
+	if m.notice.kind != NoticeBusy {
+		m.notice = notice{}
+	}
 	if m.panel != nil {
 		if k == "ctrl+c" {
 			return m.run(keymap.Quit)

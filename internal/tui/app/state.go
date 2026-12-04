@@ -21,6 +21,7 @@ func (m *Model) listHeight() int { return m.lay.bodyH }
 // instead; with nothing open yet the first file opens.
 func (m *Model) applySnapshot(s engine.Snapshot) tea.Cmd {
 	m.snap = s
+	m.items = m.buildItems()
 	m.items = filelist.Items(s)
 	m.listLong = filelist.Longest(m.items)
 	m.clampAll()

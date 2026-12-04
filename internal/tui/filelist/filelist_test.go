@@ -182,6 +182,21 @@ func BenchmarkRender(b *testing.B) {
 	}
 }
 
+func TestTitled(t *testing.T) {
+	changes := []engine.Change{{Path: "a.go", Group: 100, Status: "A"}, {Path: "b/c.go", Group: 100, Status: "M"}}
+	items := Titled("abc123 fix the thing", 100, changes)
+	if len(items) != 3 || !items[0].Header || items[0].Count != 2 || items[0].Title != "abc123 fix the thing" {
+		t.Fatalf("items = %+v", items)
+	}
+	if items[1].Change.Path != "a.go" || items[2].Change.Path != "b/c.go" {
+		t.Errorf("files = %+v", items[1:])
+	}
+	rows := Render(items, Params{Width: 40, Height: 3, Cursor: 1}, theme.Mocha())
+	if got := ansi.Strip(rows[0]); !strings.HasPrefix(got, "▾ abc123 fix the thing 2") {
+		t.Errorf("heading = %q", got)
+	}
+	if i := Index(items, engine.Key{Path: "b/c.go", Group: 100}); i != 2 {
+		t.Errorf("Index = %d", i)
 func TestHorizontalScroll(t *testing.T) {
 	th := theme.Mocha()
 	items := []Item{{Change: engine.Change{Path: "internal/deeply/nested/dir/" + strings.Repeat("n", 30) + ".go", Status: "M"}}}

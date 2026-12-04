@@ -126,6 +126,7 @@ px0 is structured into decoupled core files and modular `internal/` packages:
 | `/api/unpushed`       | `GET`  | List commits on local branch not yet pushed to upstream                 | JSON (`{available, upstream, commits}`)    |
 | `/api/commitfiles`    | `GET`  | Files touched by a specific commit (`?sha=...`)                         | JSON array of file records                 |
 | `/api/commitdetail`   | `GET`  | Commit author, message, and diffstat summary (`?sha=...`)               | JSON commit details                        |
+| `/api/tui/*`          | `GET` / `POST` | `px0 tui` only: per-side diff, branch comparison, and stage-free commit and commit message; see [Terminal UI](terminal-ui.md#how-it-reaches-the-engine) | JSON                |
 | `/api/reindex`        | `POST` | Re-runs index walk and git status on demand                             | JSON (`{files, indexMs}`)                  |
 | `/api/lsp/def`        | `GET`  | Go-to-Definition via LSP (`?path=...&line=...&col=...`)                 | JSON array of target locations             |
 | `/api/lsp/refs`       | `GET`  | Find References via LSP                                                 | JSON array of reference locations          |

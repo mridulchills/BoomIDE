@@ -19,11 +19,6 @@ import (
 // an opener that checks a PR out and serves it on its own loopback engine, and
 // the one endpoint the existing PR API lacks, the list of open PRs.
 
-// registerTUIRoutes adds the endpoints that exist only for the terminal UI.
-func (s *Server) registerTUIRoutes() {
-	s.mux.HandleFunc(s.routePath("/api/tui/pr/list"), s.handleTUIPRList)
-}
-
 // tuiPROpener opens pull requests for the terminal UI. Each one is checked out
 // exactly as `px0 <pr-url>` does it (worktree of a local clone when there is
 // one, otherwise a shallow clone) and served by its own in-process engine, so

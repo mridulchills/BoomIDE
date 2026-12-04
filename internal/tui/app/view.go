@@ -86,12 +86,8 @@ func (m *Model) footer() string {
 	hints := " q quit · ? help · tab focus · v " + map[bool]string{true: "split view", false: "unified view"}[m.effUni] + " · shift+←/→ scroll · < > size"
 	right := ""
 	switch {
-	case m.notice.Text != "":
-		fg := th.Green
-		if m.notice.Err {
-			fg = th.Red
-		}
-		right = theme.Paint(ansi.Truncate(m.notice.Text+" ", m.w, "…"), fg, th.Crust, true)
+	case m.notice.text != "":
+		right = m.noticeText()
 	case m.err != "":
 		right = theme.Paint(m.err, th.Red, th.Crust, false)
 	case !m.selection.Empty():

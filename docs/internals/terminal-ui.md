@@ -3,13 +3,16 @@
 `boomide tui [directory | pr-url]` reviews a repository's changes, or a GitHub pull
 request, inside a terminal pane instead of a browser window: a changed-files
 list on the left, a color-coded diff on the right. It is built for reading what
-a coding agent changed and moving around the code; it never edits files.
+a coding agent changed and moving around the code; it never edits file contents
+itself. Its only writes are the git actions the reviewer triggers (stage,
+unstage, commit, push, pull), all done by the engine.
 
 The terminal UI is a client of the same engine the browser UI uses. It lives
-entirely under `internal/tui/` plus three small command files (`tui_cmd.go`,
-`herdr_cmd.go`, and `tui_pr.go` for pull request review) and short `tui` and
-`herdr` dispatches in `main.go`. Nothing under `web/` is touched, so syncing
-from upstream stays conflict-free.
+entirely under `internal/tui/` plus five small root files (`tui_cmd.go` and
+`herdr_cmd.go` for the commands, `tui_pr.go` for pull request review, and
+`tui_api.go` and `tui_commit.go` for the TUI's git endpoints) and short `tui`
+and `herdr` dispatches in `main.go`. Nothing under `web/` or `server.go` is
+touched, so syncing from upstream stays conflict-free.
 
 ## How it reaches the engine
 
@@ -24,6 +27,24 @@ over BoomIDE's existing JSON API:
 | Changed files, staged flags, branch, ahead/behind | `/api/git/refresh`, `/api/git/stream` (SSE `git-status`) |
 | A file's diff against `HEAD` | `/api/diff` |
 | Contents of an untracked file (rendered all-added) | `/api/raw` |
+| A staged file's diff (index against `HEAD`) and an unstaged file's diff (working tree against the index) | `/api/tui/diff?side=staged\|unstaged` (new, read-only) |
+| Stage or unstage a whole file; stage or unstage one hunk patch | `/api/git/stage`, `/api/git/unstage`, `/api/git/hunk` |
+| AI commit message (an agent job, polled) and the commit, both refused with 409 when nothing is staged | `/api/tui/commit-message` (new) + `/api/agent/job`, `/api/tui/commit` (new) |
+| Push (never forced) and pull (fast-forward only) | `/api/git/push`, `/api/git/pull` |
+| Commits ahead of the tracking branch, a commit's files, its details, one file's diff in it | `/api/unpushed`, `/api/commitfiles`, `/api/commitdetail`, `/api/diff?ref=<sha>` |
+| The current branch against the default branch | `/api/tui/branch` (new, read-only), then `/api/diff?base=<merge-base>&ref=<head>` per file |
+
+Every state-changing call is a JSON `POST` carrying the engine's own address in
+its `Origin` header, which is what the engine's `localPost` check requires.
+The four git `/api/tui/*` endpoints are the only engine additions for git. The
+read-only two live in `tui_api.go`, because no existing endpoint gave a
+per-side index diff or a merge-base comparison. The commit two live in
+`tui_commit.go` and reuse the browser's commit and prompt code, but they never
+stage: the browser's `/api/git/commit` and `/api/git/commit-message` run
+`git add -A` when the index is empty, and the TUI's file list can lag the
+index, so `px0 tui` commits only what the reviewer staged. Like
+`/api/tui/pr/list` below, `serveTUIEngine` registers all four only on the
+terminal UI's own engine, so `server.go` is unchanged.
 | Fuzzy file names (file finder) | `/api/find` |
 | Workspace text and regex search | `/api/search` |
 | Any file's lines, tokenized for syntax colors, in chunks | `/api/file` |
@@ -42,10 +63,11 @@ Two engine behaviors shape the client:
   while an earlier read is still running, answers that arrive out of order are
   dropped, and a failed re-read keeps the diff already shown. If the stream
   breaks, the footer shows why until the next snapshot arrives.
-- `/api/diff` is working tree against `HEAD`. A file that is staged and then
-  edited again appears in both the Staged and Unstaged groups, and both show
-  that combined diff. Separate index-vs-HEAD and worktree-vs-index views need an
-  engine endpoint and belong with the staging work.
+- `/api/diff` is working tree against `HEAD`, so a file that is staged and then
+  edited again would show the same combined diff in both groups. The Staged
+  group therefore reads `/api/tui/diff?side=staged` (index against `HEAD`) and
+  the Unstaged group `/api/tui/diff?side=unstaged` (working tree against the
+  index). An engine without that endpoint (404) falls back to `/api/diff`.
 
 ## Package map
 
@@ -53,6 +75,7 @@ Each package has a small surface and tests plus a benchmark (`make verify`).
 
 | Package | Responsibility |
 | :--- | :--- |
+| `internal/tui/engine` | The `Client` interface (`Meta`, `Changes`, `Diff`, `Subscribe`), the plain data it returns, the HTTP implementation, and `Fake` for tests. `Switch` is a `Client` whose engine can be swapped. `PRAPI` (`pr*.go`) is the separate pull request interface. The separate `Git` interface (`git.go`, `git_http.go`, `git_fake.go`) holds every git action. The only package that knows about HTTP. |
 | `internal/tui/engine` | The `Client` interface (`Meta`, `Changes`, `Diff`, `Subscribe`), the plain data it returns, the HTTP implementation, and `Fake` for tests. `Switch` is a `Client` whose engine can be swapped. `PRAPI` (`pr*.go`) is the separate pull request interface. Navigation has its own small `Navigator` interface (`Find`, `Search`, `File`) in `nav*.go`, with its own HTTP implementation and `NavFake`. The only package that knows about HTTP. |
 | `internal/tui/diffmodel` | Pure data: aligns a file's rows into side-by-side pairs and a unified list, with word-level spans for the intra-line highlight. |
 | `internal/tui/theme` | Catppuccin Mocha palette and the diff tints derived from it (line wash, stronger word emphasis, selection, hunk header). |
@@ -60,11 +83,14 @@ Each package has a small surface and tests plus a benchmark (`make verify`).
 | `internal/tui/selection` | The `Selection` value (path, side, line range, text) and the `Sink` interface (`Send(selection, comment)`) with a no-op default. |
 | `internal/tui/diffview` | Draws a `diffmodel.Model` into exactly-sized rows for the viewport only, maps screen positions to rows/sides, and extracts a `Selection`. |
 | `internal/tui/filelist` | The same for the file panel: grouping, cursor movement, scrolling, hit testing. |
+| `internal/tui/hunkpatch` | Pure: builds the patch text for a whole hunk or for only the selected changed lines, for staging or unstaging. |
+| `internal/tui/textedit` | A small multi-line text buffer with a cursor, used for the commit message. |
 | `internal/tui/codeview` | Draws source lines (the engine's token markup) with line numbers, syntax colors, cursor and selection, for the viewport only. |
 | `internal/tui/nav` | Code navigation: the file finder, workspace search, file viewer and editor hand-off, installed with `nav.Install`. Reads the engine through `engine.Navigator`. |
 | `internal/tui/app` | The Bubble Tea model: layout, input, live refresh, overlay panels, footer notices (`NoticeMsg`). |
 | `internal/tui/herdr` | Everything that talks to herdr behind a small `Client` interface: the Cmd+E toggle, the `Sink` that types into the agent pane, the message format, the `CLI` implementation and a `Fake`. |
 | `internal/tui/handoff` | The `a` key: a comment prompt panel plus the action and binding that send the selection to the agent. Wired in with `handoff.Install(&cfg)`. |
+| `internal/tui/gitactions` | Git for the terminal UI, built only from the extension points: `Install(&cfg, git)` registers its keys, actions and panels. |
 | `internal/tui/prreview` | GitHub pull request review: the `R` list, comment, approve / request changes, merge and fix-with-agent panels. Built only from the extension points below. |
 | `internal/tui` | `Run`: wires a client to the model and runs the program. |
 
@@ -89,6 +115,35 @@ Each package has a small surface and tests plus a benchmark (`make verify`).
 - **Keyboard.** `q` quits, `?` shows help generated from the keymap. Single
   letters inside lists: `j`/`k` move, `g`/`G` jump, `n`/`N` hunks, `V` selects
   lines, `v` toggles unified, `tab` switches focus, `[`/`]` step through files.
+- **Git.** Keys come from `gitactions`; `?` lists them.
+  - `s` / `u` stage / unstage. In the file list they act on the open file; in
+    the diff they act on the hunk under the cursor, or on only the selected
+    changed lines (`V` selects). An untracked file is staged whole.
+  - `c` or `⌘⏎` opens the commit panel, prefilled with a message the coding
+    agent writes for the staged changes (a loading line shows meanwhile, and
+    typing your own is fine). The agent is the harness saved in px0's settings,
+    the one the browser UI's picker selects; with none selected the panel says
+    so and you write the message yourself. `⌘⏎` or `ctrl+s` commits, `esc`
+    cancels, an empty message is refused, and with nothing staged it says so
+    instead. While a pull request is under review, `c` in the diff comments on
+    the selection instead; `installTUIFeatures` (`tui_cmd.go`) picks between
+    the two.
+  - `P` pushes (never forced) and `U` pulls (fast-forward only, never merges);
+    the footer shows progress and git's own error text on failure. Git never
+    prompts on the terminal: `px0 tui` sets `GIT_TERMINAL_PROMPT=0` and
+    `GIT_SSH_COMMAND='ssh -o BatchMode=yes'`, so a missing credential or ssh
+    passphrase fails with git's error instead of drawing over the UI. An ssh
+    you chose is left alone: when `GIT_SSH_COMMAND` or `GIT_SSH` is set, or the
+    repository's git config sets `core.sshCommand`, `GIT_SSH_COMMAND` is not
+    set, since it would override your choice.
+  - `L` in the file list lists the commits the branch is ahead of its
+    upstream. `⏎` on one opens its files in the normal file list, each with
+    the diff that commit made. `l` keeps its usual meaning.
+  - `B` lists the files the branch changes against the default branch
+    (`origin/HEAD`, else `origin/main`, `origin/master`, `main`, `master`) from
+    their merge-base, committed changes only.
+  - `esc` in the file list leaves a commit or branch view for your changes.
+  - Every failure shows in the footer; none ends the session.
   Sideways scrolling and sizes (see below): shift+left/right scroll the focused
   pane, `0` returns to column 0, `<`/`>` resize the file list, `-`/`=` (or `+`)
   move the old/new divider, `ctrl+b` hides or shows the file list.
@@ -188,6 +243,19 @@ Later features add to the UI without editing core views:
   A feature that changed what the app shows returns
   `app.NoticeMsg{Text: text, Reload: true}` instead, which also re-reads the
   workspace description and the open file's diff.
+  Any key press also clears it.
+- **Workbench.** `app.Workbench` (a type assertion on the `Host`) is what
+  actions that change things need beyond `Host`: `Notify` (footer message: info
+  and error clear at the next key, busy stays until replaced), `DiffTarget`
+  (the open diff, the hunk under the cursor and the changed rows a selection
+  covers), `ShowFiles` / `ShowChanges` (replace the file list with a
+  `FileView`: a title, files and a loader for each file's diff, which is how
+  commit and branch views reuse the diff view) and `Reload`.
+- **Callback.** An async command returns `app.Callback(func(Host) tea.Cmd)`
+  to apply its result on the app's own goroutine.
+- **Engine.** Everything the UI reads comes through `engine.Client` and every
+  git action through `engine.Git`, so a different backend (or a fake) is a
+  drop-in.
 - **Engine.** Everything the UI reads comes through `engine.Client`, so a
   different backend (or a fake) is a drop-in. Features that need more add their
   own small interface beside it (navigation: `engine.Navigator`).
@@ -366,6 +434,9 @@ Keys: `R` list (any view), `c` comment on the selection (diff), `C` comments
 and drafts, `A` approve, `X` request changes, `M` merge, `f` fix with agent.
 They are registered through the keymap, so `?` lists them.
 
+Pull request review added one endpoint: `GET /api/tui/pr/list` (`tui_pr.go`).
+px0 has no endpoint that lists a repository's open pull requests with review
+state; the browser never needed one. It is a GraphQL query using the same token as the
 One endpoint was added: `GET /api/tui/pr/list` (`tui_pr.go`). BoomIDE has no
 endpoint that lists a repository's open pull requests with review state; the
 browser never needed one. It is a GraphQL query using the same token as the
@@ -386,6 +457,12 @@ paste (the missing-token step is shown instead).
 ## Testing
 
 Unit tests use `engine.Fake`; `engine`'s HTTP client is tested against
+`httptest` servers, and `tui_cmd_test.go` and `tui_git_test.go` run the real
+engine on temporary git repositories (with bare remotes for push and pull)
+through the same HTTP client the command uses. `engine.GitFake` and the app
+harness drive the git actions in `gitactions` tests. The app tests drive the
+model with real key and mouse messages through a small harness that runs
+commands the way Bubble Tea does.
 `httptest` servers, and `tui_cmd_test.go` and `tui_nav_test.go` run the real
 engine on a temporary git repository through the same HTTP clients the command
 uses. The app tests drive the model with real key and mouse messages through a

@@ -7,11 +7,15 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"strings"
 	"time"
+
+	tea "charm.land/bubbletea/v2"
 
 	"px0/internal/tui"
 	"px0/internal/tui/app"
 	"px0/internal/tui/engine"
+	"px0/internal/tui/gitactions"
 	"px0/internal/tui/handoff"
 	"px0/internal/tui/herdr"
 	"px0/internal/tui/nav"
@@ -39,6 +43,7 @@ func runTUI(args []string) {
 		fatal(err)
 	}
 	ui.Quiet = true // the screen belongs to the TUI
+	disableGitPrompts(root)
 
 	baseURL, stop, err := startTUIEngine(root)
 	if err != nil {
@@ -46,6 +51,9 @@ func runTUI(args []string) {
 	}
 	// The pull request reviewer swaps its engine in and out of the switch, so
 	// the app keeps one client whether it shows local changes or a pull request.
+	// Git actions always act on the local repository.
+	local := engine.NewHTTP(baseURL, nil)
+	sw := engine.NewSwitch(local)
 	client := engine.NewHTTP(baseURL, nil)
 	sw := engine.NewSwitch(client)
 	reviewer := prreview.New(prreview.Config{
@@ -57,6 +65,7 @@ func runTUI(args []string) {
 		Engine: sw,
 		Sink:   herdr.NewSink(herdr.NewCLI(herdr.ExecRunner(herdrBin(os.Getenv)), herdr.UnixSocket(os.Getenv("HERDR_SOCKET_PATH"))), origin),
 	}
+	installTUIFeatures(&cfg, local, reviewer)
 	handoff.Install(&cfg)
 	reviewer.Extend(&cfg)
 	nav.Install(&cfg, sw) // file finder, workspace search, file viewer, editor hand-off
@@ -80,6 +89,23 @@ func runTUI(args []string) {
 	}
 }
 
+// installTUIFeatures adds the agent hand-off, the git actions on the local
+// repository and pull request review to cfg. Git and review both bind `c` in
+// the diff: it comments on the selection while a pull request is under review
+// and commits otherwise.
+func installTUIFeatures(cfg *app.Config, git engine.Git, reviewer *prreview.Reviewer) {
+	handoff.Install(cfg)
+	gitactions.Install(cfg, git)
+	reviewer.Extend(cfg)
+	comment, commit := cfg.Actions[prreview.ActComment], cfg.Actions[gitactions.Commit]
+	cfg.Actions[prreview.ActComment] = func(h app.Host) tea.Cmd {
+		if _, ok := reviewer.Active(); ok {
+			return comment(h)
+		}
+		return commit(h)
+	}
+}
+
 // parseTUIArgs reads `px0 tui [--herdr-origin <pane>] [directory | github-pr-url]`.
 // The origin is the herdr pane of the agent px0 was opened from; `px0 herdr
 // toggle` sets it.
@@ -97,10 +123,29 @@ func parseTUIArgs(args []string, out io.Writer) (dir, origin string, err error) 
 	return dir, origin, nil
 }
 
+// disableGitPrompts makes git, and the ssh it runs, fail with an error instead
+// of asking for a password or passphrase on the terminal the TUI is drawing on.
+// An ssh the user chose for root (GIT_SSH_COMMAND, GIT_SSH or core.sshCommand)
+// is left alone, since GIT_SSH_COMMAND would override it.
+func disableGitPrompts(root string) {
+	os.Setenv("GIT_TERMINAL_PROMPT", "0")
+	if _, ok := os.LookupEnv("GIT_SSH_COMMAND"); ok {
+		return
+	}
+	if _, ok := os.LookupEnv("GIT_SSH"); ok {
+		return
+	}
+	if out, _ := gitCmd(root, "config", "--get", "core.sshCommand").Output(); strings.TrimSpace(string(out)) != "" {
+		return
+	}
+	os.Setenv("GIT_SSH_COMMAND", "ssh -o BatchMode=yes")
+}
+
 // startTUIEngine serves the engine for root on a loopback ephemeral port and
 // returns its base URL and a function that shuts it down. The workspace is
 // indexed in the background so the first frame never waits on a big tree; the
-// engine announces readiness on its change stream.
+// engine announces readiness on its change stream. The coding harness chosen
+// in settings writes commit messages, as it does for the browser UI.
 func startTUIEngine(root string) (baseURL string, stop func(), err error) {
 	return serveTUIEngine(root, nil)
 }
@@ -108,6 +153,10 @@ func startTUIEngine(root string) (baseURL string, stop func(), err error) {
 // serveTUIEngine is startTUIEngine for a workspace that may be a pull request
 // checkout: with pr set the engine reviews it, diffing against its merge base.
 func serveTUIEngine(root string, pr *prSession) (baseURL string, stop func(), err error) {
+	agent, err := newAgentManager(root, "", nil)
+	if err != nil {
+		return "", nil, err
+	}
 	ln, addr, err := listen("127.0.0.1", 0)
 	if err != nil {
 		return "", nil, err
@@ -118,6 +167,7 @@ func serveTUIEngine(root string, pr *prSession) (baseURL string, stop func(), er
 	if pr != nil {
 		pxSrv.SetPR(pr)
 	}
+	pxSrv.SetAgent(agent)
 	srv := &http.Server{Handler: pxSrv}
 	srv.RegisterOnShutdown(pxSrv.EndStreams)
 	go srv.Serve(ln)

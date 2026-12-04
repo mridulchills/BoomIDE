@@ -106,6 +106,11 @@ listener:
 
 `boomide tui` shows the current repository's staged, unstaged and untracked files
 with color-coded side-by-side diffs inside the terminal, for example in a herdr
+pane. Press `?` for the keys. It also does git: `s`/`u` stage and unstage a file,
+hunk or selected lines, `c` commits with an AI-written message, `P`/`U` push and
+pull, `L` reviews unpushed commits and `B` reviews the branch against the
+default branch. See [docs/internals/terminal-ui.md](docs/internals/terminal-ui.md).
+Inside herdr, `px0 herdr toggle` opens it beside a coding agent, and `a` types the
 pane. `Cmd+P` opens any file by fuzzy name, `Cmd+Shift+F` searches the whole
 workspace, `o` views the current file and `e` edits it in Neovim (`nvim`).
 Press `?` for the keys; see [docs/internals/terminal-ui.md](docs/internals/terminal-ui.md).

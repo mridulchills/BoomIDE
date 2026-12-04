@@ -1069,7 +1069,7 @@ func TestNotice(t *testing.T) {
 	time.Sleep(100 * time.Millisecond)
 	h.settle()
 	h.mustNot("long long")
-	if h.m.notice.Text != "" {
+	if h.m.notice.text != "" {
 		t.Fatalf("notice not cleared: %+v", h.m.notice)
 	}
 }
