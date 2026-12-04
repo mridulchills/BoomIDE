@@ -8,6 +8,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
+	"px0/internal/tui/app"
 	"px0/internal/tui/engine"
 	"px0/internal/tui/selection"
 )
@@ -296,5 +297,18 @@ func TestViewerReloadErrorKeepsText(t *testing.T) {
 	h.must("could not load more of the file: boom")
 	h.send(chunkMsg{gen: h.viewer.gen - 1, index: 0, chunk: engine.FileChunk{Total: 1, Lines: []string{"stale"}}})
 	h.mustNot("stale")
+	h.must("package main")
+}
+
+func TestViewerRefreshBeforeFirstChunkStillLoads(t *testing.T) {
+	h := newHarness(t, projectFiles())
+	h.start(140, 40)
+	first := h.viewer.open("src/main.go", 1, "")
+	h.m.OpenPanel(viewerID)
+	// The editor exits before the first chunk lands; that chunk then arrives
+	// late, for a load the refresh replaced.
+	h.send(app.RefreshMsg{})
+	h.run(first)
+	h.waitFor("Ln 1/120")
 	h.must("package main")
 }
