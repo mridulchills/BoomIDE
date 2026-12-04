@@ -130,10 +130,11 @@ no notification. The toggle writes the error to stderr and exits with status 1
 with either setting.
 
 herdr gives a shell key command `HERDR_ACTIVE_PANE_ID`, `HERDR_ACTIVE_TAB_ID`,
-`HERDR_ACTIVE_PANE_CWD` and `HERDR_BIN_PATH`; the toggle reads them (and
-`HERDR_PANE_ID` when run by hand; `--pane` and `--cwd` override). It keeps no
-state: it finds px0 by looking for `px0 tui --herdr-origin <pane>` among the
-foreground processes of the active tab's panes.
+`HERDR_ACTIVE_PANE_CWD`, `HERDR_BIN_PATH` and `HERDR_SOCKET_PATH`; the toggle
+reads them (and `HERDR_PANE_ID` when run by hand; `--pane` and `--cwd`
+override). It keeps no state: it finds px0 by looking for
+`px0 tui --herdr-origin <pane>` among the foreground processes of the active
+tab's panes.
 
 | Situation | What the toggle does |
 | :--- | :--- |

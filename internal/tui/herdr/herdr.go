@@ -4,7 +4,8 @@
 //
 // Everything herdr-specific sits behind the small Client interface. The logic
 // (Toggle, Sink, FormatMessage) is tested against Fake; CLI is the one
-// implementation that runs the herdr command, and its commands are listed in
+// implementation that talks to herdr (its command line, and its API socket to
+// focus a pane), and the calls it makes are listed in
 // docs/internals/terminal-ui.md.
 package herdr
 
