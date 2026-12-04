@@ -900,9 +900,16 @@ func TestHelpOverlay(t *testing.T) {
 	h.send(struct{}{})
 }
 
-type recordSink struct{ got []selection.Selection }
+type recordSink struct {
+	got      []selection.Selection
+	comments []string
+}
 
-func (r *recordSink) Send(s selection.Selection) error { r.got = append(r.got, s); return nil }
+func (r *recordSink) Send(s selection.Selection, comment string) error {
+	r.got = append(r.got, s)
+	r.comments = append(r.comments, comment)
+	return nil
+}
 
 type testPanel struct {
 	seen   []string
@@ -994,6 +1001,48 @@ func TestExtensionPoints(t *testing.T) {
 	h.key("esc")
 	h.key("?")
 	h.must("find file")
+}
+
+func TestSendToAgentCarriesTheComment(t *testing.T) {
+	sink := &recordSink{}
+	h := newHarness(t, fixture(), Config{Sink: sink})
+	h.start(140, 24)
+	sel := selection.Selection{Path: "q.go", StartLine: 1, EndLine: 2, Text: "x"}
+	if err := h.m.SendToAgent(sel, "why?"); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.m.SendSelection(); err != nil {
+		t.Fatal(err)
+	}
+	if len(sink.got) != 2 || sink.got[0] != sel || sink.comments[0] != "why?" || sink.comments[1] != "" {
+		t.Fatalf("sink got %+v %q", sink.got, sink.comments)
+	}
+}
+
+func TestNotice(t *testing.T) {
+	old := noticeTTL
+	noticeTTL = 60 * time.Millisecond
+	defer func() { noticeTTL = old }()
+
+	h := newHarness(t, fixture(), Config{})
+	h.start(140, 24)
+	h.send(Notify("saved the thing")())
+	h.must("saved the thing")
+	h.send(NotifyError("could not do it")())
+	h.must("could not do it")
+	h.mustNot("saved the thing")
+	// The first notice's timer must not clear the newer one early.
+	h.send(noticeClearMsg{seq: 1})
+	h.must("could not do it")
+	h.send(NoticeMsg{Text: strings.Repeat("long ", 80)})
+	h.must("long long")
+	h.settle()
+	time.Sleep(100 * time.Millisecond)
+	h.settle()
+	h.mustNot("long long")
+	if h.m.notice.Text != "" {
+		t.Fatalf("notice not cleared: %+v", h.m.notice)
+	}
 }
 
 func TestDefaultSinkIsNoop(t *testing.T) {

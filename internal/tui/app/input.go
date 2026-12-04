@@ -256,6 +256,11 @@ func (m *Model) OpenPanel(id string) {
 func (m *Model) ClosePanel() { m.panel = nil }
 
 // SendSelection implements Host.
-func (m *Model) SendSelection() error { return m.sink.Send(m.selection) }
+func (m *Model) SendSelection() error { return m.SendToAgent(m.selection, "") }
+
+// SendToAgent implements Host.
+func (m *Model) SendToAgent(sel selection.Selection, comment string) error {
+	return m.sink.Send(sel, comment)
+}
 
 var _ Host = (*Model)(nil)

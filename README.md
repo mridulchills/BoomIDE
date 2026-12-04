@@ -76,6 +76,10 @@ px0 https://bitbucket.org/workspace/repo/pull-requests/9
 px0 tui
 px0 tui ~/workspace/project
 
+# In herdr: open px0 beside the current pane, or move focus between the two
+# (bind it to a key, see docs/internals/terminal-ui.md)
+px0 herdr toggle
+
 # Remote or headless server mode
 px0 -host 0.0.0.0 -port 7777 ~/workspace
 
@@ -96,6 +100,8 @@ listener:
 `px0 tui` shows the current repository's staged, unstaged and untracked files
 with color-coded side-by-side diffs inside the terminal, for example in a herdr
 pane. Press `?` for the keys; see [docs/internals/terminal-ui.md](docs/internals/terminal-ui.md).
+Inside herdr, `px0 herdr toggle` opens it beside a coding agent, and `a` types the
+selected code plus a comment into that agent's prompt.
 
 With no target, px0 serves the [review workbench](docs/features/workbench.md)
 instead, which runs each directory or PR you open as its own px0 under

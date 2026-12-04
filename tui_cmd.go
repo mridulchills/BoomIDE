@@ -2,13 +2,18 @@ package main
 
 import (
 	"context"
+	"flag"
 	"fmt"
+	"io"
 	"net/http"
+	"os"
 	"time"
 
 	"px0/internal/tui"
 	"px0/internal/tui/app"
 	"px0/internal/tui/engine"
+	"px0/internal/tui/handoff"
+	"px0/internal/tui/herdr"
 	"px0/internal/ui"
 )
 
@@ -17,9 +22,9 @@ import (
 // process and hands the terminal UI only that address, so the UI reaches the
 // engine through its public JSON API and never through its internals.
 func runTUI(args []string) {
-	dir := "."
-	if len(args) > 0 {
-		dir = args[0]
+	dir, origin, err := parseTUIArgs(args, os.Stderr)
+	if err != nil {
+		os.Exit(2)
 	}
 	root, _, _, err := resolveTarget(dir)
 	if err != nil {
@@ -31,11 +36,32 @@ func runTUI(args []string) {
 	if err != nil {
 		fatal(err)
 	}
-	runErr := tui.Run(tui.Options{App: app.Config{Engine: engine.NewHTTP(baseURL, nil)}})
+	cfg := app.Config{
+		Engine: engine.NewHTTP(baseURL, nil),
+		Sink:   herdr.NewSink(herdr.NewCLI(herdr.ExecRunner(herdrBin(os.Getenv))), origin),
+	}
+	handoff.Install(&cfg)
+	runErr := tui.Run(tui.Options{App: cfg})
 	stop()
 	if runErr != nil {
 		fatal(fmt.Errorf("tui: %w", runErr))
 	}
+}
+
+// parseTUIArgs reads `px0 tui [--herdr-origin <pane>] [directory]`. The origin
+// is the herdr pane of the agent px0 was opened from; `px0 herdr toggle` sets it.
+func parseTUIArgs(args []string, out io.Writer) (dir, origin string, err error) {
+	fs := flag.NewFlagSet("px0 tui", flag.ContinueOnError)
+	fs.SetOutput(out)
+	fs.StringVar(&origin, "herdr-origin", "", "herdr pane id of the agent pane px0 was opened from (set by `px0 herdr toggle`)")
+	if err := fs.Parse(args); err != nil {
+		return "", "", err
+	}
+	dir = "."
+	if fs.NArg() > 0 {
+		dir = fs.Arg(0)
+	}
+	return dir, origin, nil
 }
 
 // startTUIEngine serves the engine for root on a loopback ephemeral port and

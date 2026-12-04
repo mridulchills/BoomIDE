@@ -96,6 +96,9 @@ type Model struct {
 
 	panel  Panel
 	stream <-chan engine.Update
+
+	notice    NoticeMsg // the footer message, empty when none
+	noticeSeq int
 }
 
 // New builds the model for cfg.
@@ -243,6 +246,10 @@ func (m *Model) update(msg tea.Msg) tea.Cmd {
 		return tea.Batch(m.applySnapshot(msg.Snapshot), m.refreshMeta(), waitSnapshot(m.stream))
 	case diffMsg:
 		m.applyDiff(msg)
+	case NoticeMsg:
+		return m.showNotice(msg)
+	case noticeClearMsg:
+		m.clearNotice(msg.seq)
 	case pollMsg:
 		var cmd tea.Cmd
 		if m.curKey != nil && m.diffAns == m.diffSeq {
