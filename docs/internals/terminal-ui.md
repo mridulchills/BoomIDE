@@ -102,8 +102,10 @@ Each package has a small surface and tests plus a benchmark (`make verify`).
     chunks near the viewport are kept, so a huge file costs what a screenful
     costs. Wheel and keys scroll; `V` or a mouse drag selects lines. The
     selection is a `selection.Selection`, and `Host.Selection` returns it while
-    the viewer is open. `esc` clears the selection, then returns to where you
-    came from (the finder or search with its results intact, or the diff).
+    the viewer is open. It covers only loaded lines next to the cursor, so its
+    line range always matches its text. `esc` clears the selection, then
+    returns to where you came from (the finder or search with its results
+    intact, or the diff).
   - *Editor.* `e` suspends the UI and runs Neovim (`nvim`) on the
     current file at the current line (`+<line>`), through Bubble Tea's process
     exec. When the editor exits the UI resumes and re-reads the change list and
@@ -240,7 +242,7 @@ press Enter in the agent pane only after a send succeeds.
 ## Testing
 
 Unit tests use `engine.Fake`; `engine`'s HTTP client is tested against
-`httptest` servers, and `tui_cmd_test.go` runs the real engine on a temporary
-git repository through the same HTTP client the command uses. The app tests
-drive the model with real key and mouse messages through a small harness that
-runs commands the way Bubble Tea does.
+`httptest` servers, and `tui_cmd_test.go` and `tui_nav_test.go` run the real
+engine on a temporary git repository through the same HTTP clients the command
+uses. The app tests drive the model with real key and mouse messages through a
+small harness that runs commands the way Bubble Tea does.
