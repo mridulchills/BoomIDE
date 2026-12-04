@@ -42,7 +42,7 @@ func TestRunQuits(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		t.Fatal("Run did not return after q")
 	}
-	if !strings.Contains(out.String(), "px0") {
+	if !strings.Contains(out.String(), "BoomIDE") {
 		t.Errorf("nothing was drawn: %q", out.String())
 	}
 }

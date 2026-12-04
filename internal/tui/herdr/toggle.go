@@ -67,7 +67,7 @@ func Toggle(c Client, a Active, px0 string) (Outcome, error) {
 			return Outcome{}, err
 		}
 		if err := c.Run(p.ID, startCommand(px0, a.Pane)); err != nil {
-			return Outcome{}, fmt.Errorf("start px0 in pane %s: %w", p.ID, err)
+			return Outcome{}, fmt.Errorf("start BoomIDE in pane %s: %w", p.ID, err)
 		}
 		return Outcome{Opened, p.ID}, nil
 	case a.Pane != viewer:
@@ -77,7 +77,7 @@ func Toggle(c Client, a Active, px0 string) (Outcome, error) {
 		return Outcome{FocusedViewer, viewer}, nil
 	}
 	if !hasPane(panes, tab, origin) {
-		return Outcome{}, fmt.Errorf("the pane px0 was opened from (%s) is gone", origin)
+		return Outcome{}, fmt.Errorf("the pane BoomIDE was opened from (%s) is gone", origin)
 	}
 	if err := c.Focus(origin); err != nil {
 		return Outcome{}, err

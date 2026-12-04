@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-SRC="${1:-./px0}"
+SRC="${1:-./boomide}"
 
 if [ ! -f "$SRC" ]; then
     echo "Error: Source binary '$SRC' not found. Run 'go build' first." >&2
@@ -18,21 +18,37 @@ if [ -n "${INSTALL_PATH:-}" ]; then
     TARGETS+=("$INSTALL_PATH")
 fi
 
-# Scan PATH for existing px0 binaries
+# BoomIDE installs as `boomide`; `px0` stays as an alias for the same binary,
+# so anything that still calls px0 keeps working.
+# Scan PATH for existing boomide or px0 binaries. Where either exists, the
+# directory gets both names.
+ALIAS_DIRS=()
+add_dir() {
+    TARGETS+=("$1/boomide")
+    if [ -f "$1/px0" ] || [ -L "$1/px0" ]; then
+        TARGETS+=("$1/px0")
+    fi
+    ALIAS_DIRS+=("$1")
+}
+
 SAVED_IFS="$IFS"
 IFS=:
 for dir in $PATH; do
     [ -z "$dir" ] && continue
-    candidate="$dir/px0"
-    if [ -f "$candidate" ] || [ -L "$candidate" ]; then
-        TARGETS+=("$candidate")
+    if [ -f "$dir/boomide" ] || [ -L "$dir/boomide" ] || [ -f "$dir/px0" ] || [ -L "$dir/px0" ]; then
+        add_dir "$dir"
     fi
 done
 IFS="$SAVED_IFS"
 
-# Also check ~/.local/bin/px0 as a fallback if it exists
-if [ -f "$HOME/.local/bin/px0" ] || [ -L "$HOME/.local/bin/px0" ]; then
-    TARGETS+=("$HOME/.local/bin/px0")
+# Also check ~/.local/bin as a fallback if it holds either name
+if [ -f "$HOME/.local/bin/boomide" ] || [ -L "$HOME/.local/bin/boomide" ] || [ -f "$HOME/.local/bin/px0" ] || [ -L "$HOME/.local/bin/px0" ]; then
+    add_dir "$HOME/.local/bin"
+fi
+
+# make install: INSTALL_PATH is the boomide binary; its directory gets the px0 alias.
+if [ -n "${INSTALL_PATH:-}" ]; then
+    ALIAS_DIRS+=("$(dirname "$INSTALL_PATH")")
 fi
 
 for candidate in "${TARGETS[@]}"; do
@@ -55,7 +71,7 @@ for candidate in "${TARGETS[@]}"; do
     esac
 
     destdir=$(dirname "$real")
-    tmp="$destdir/.px0-update.$$"
+    tmp="$destdir/.boomide-update.$$"
 
     # Atomic replacement via temporary file in the same directory (safe for running processes)
     if cp -f "$SRC" "$tmp" 2>/dev/null && chmod 755 "$tmp" 2>/dev/null && mv -f "$tmp" "$real" 2>/dev/null; then
@@ -70,6 +86,13 @@ for candidate in "${TARGETS[@]}"; do
     rm -f "$tmp" 2>/dev/null
 done
 
+# Give each install directory a px0 alias that runs the same binary.
+for dir in ${ALIAS_DIRS[@]+"${ALIAS_DIRS[@]}"}; do
+    if [ -f "$dir/boomide" ] && [ ! -e "$dir/px0" ] && [ ! -L "$dir/px0" ]; then
+        ln -s boomide "$dir/px0" 2>/dev/null && echo "✓ Linked $dir/px0 -> boomide"
+    fi
+done
+
 if [ "$REPLACED" -eq 0 ] && [ -z "${INSTALL_PATH:-}" ]; then
-    echo "ℹ No existing px0 binary found in PATH or ~/.local/bin to replace."
+    echo "ℹ No existing boomide or px0 binary found in PATH or ~/.local/bin to replace."
 fi

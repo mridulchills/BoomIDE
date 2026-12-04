@@ -37,7 +37,7 @@ func (o tuiPROpener) Open(ctx context.Context, rawURL string, progress func(stri
 		return prreview.Session{}, fmt.Errorf("not a pull request URL (expected https://github.com/owner/repo/pull/123)")
 	}
 	if provider.Name() != "github" {
-		return prreview.Session{}, fmt.Errorf("px0 tui reviews GitHub pull requests only")
+		return prreview.Session{}, fmt.Errorf("boomide tui reviews GitHub pull requests only")
 	}
 	if _, err := exec.LookPath("git"); err != nil {
 		return prreview.Session{}, fmt.Errorf("git is required for pull request review")
@@ -88,11 +88,11 @@ type tuiPRSummary struct {
 func (s *Server) handleTUIPRList(w http.ResponseWriter, r *http.Request) {
 	provider, target, ok := s.forgeTarget()
 	if !ok {
-		fail(w, http.StatusBadRequest, "this workspace's git remote is not on a forge px0 knows")
+		fail(w, http.StatusBadRequest, "this workspace's git remote is not on a forge BoomIDE knows")
 		return
 	}
 	if provider.Name() != "github" {
-		fail(w, http.StatusBadRequest, "px0 tui lists GitHub pull requests only")
+		fail(w, http.StatusBadRequest, "boomide tui lists GitHub pull requests only")
 		return
 	}
 	owner, repo := target.Owner, target.Repo
@@ -113,7 +113,7 @@ func (s *Server) handleTUIPRList(w http.ResponseWriter, r *http.Request) {
 		token, _ = provider.ResolveToken(settings.Read(), target)
 	}
 	if token == "" {
-		fail(w, http.StatusUnauthorized, "px0 has no GitHub token, and listing pull requests needs one. Run `gh auth login` in a shell (px0 reads that login), or set GITHUB_TOKEN, then press R again.")
+		fail(w, http.StatusUnauthorized, "BoomIDE has no GitHub token, and listing pull requests needs one. Run `gh auth login` in a shell (BoomIDE reads that login), or set GITHUB_TOKEN, then press R again.")
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)

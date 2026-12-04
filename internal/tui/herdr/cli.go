@@ -50,7 +50,7 @@ type Socket func(method string, params any) (json.RawMessage, error)
 func UnixSocket(path string) Socket {
 	return func(method string, params any) (json.RawMessage, error) {
 		if path == "" {
-			return nil, errors.New("herdr socket not found: HERDR_SOCKET_PATH is not set; run px0 inside herdr")
+			return nil, errors.New("herdr socket not found: HERDR_SOCKET_PATH is not set; run boomide inside herdr")
 		}
 		req, err := json.Marshal(map[string]any{"id": "px0", "method": method, "params": params})
 		if err != nil {

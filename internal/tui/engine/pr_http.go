@@ -159,7 +159,7 @@ func (p *PRHTTP) Forge(ctx context.Context) (PRForge, error) {
 		return PRForge{}, err
 	}
 	if r.Forge == nil {
-		return PRForge{}, fmt.Errorf("this repository is not on a forge px0 knows")
+		return PRForge{}, fmt.Errorf("this repository is not on a forge BoomIDE knows")
 	}
 	f := r.Forge
 	return PRForge{Label: f.Info.Label, HasToken: f.HasToken, Source: f.Source, Hint: f.Info.TokenHint, CLI: f.Setup.CLI}, nil

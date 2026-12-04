@@ -1,6 +1,6 @@
 # Vim Keybindings & Modal Navigation
 
-px0 includes an optional Vim modal navigation mode. When enabled, it provides standard modal navigation—Normal mode, Visual mode, and intuitive motions—allowing engineers accustomed to Vim, Neovim, or Helix to navigate documents entirely from the home row.
+BoomIDE includes an optional Vim modal navigation mode. When enabled, it provides standard modal navigation—Normal mode, Visual mode, and intuitive motions—allowing engineers accustomed to Vim, Neovim, or Helix to navigate documents entirely from the home row.
 
 ---
 
@@ -8,7 +8,7 @@ px0 includes an optional Vim modal navigation mode. When enabled, it provides st
 
 Many developers maintain decades of muscle memory built around modal text editing. Moving your hand away from the keyboard to grab a mouse or repeatedly pressing arrow keys disrupts cognitive momentum.
 
-px0's Vim mode brings the speed and ergonomics of modal motions into the code viewer. Because px0 is focused on code reading and auditing, Vim mode focuses on navigation, scrolling, line jumping, and range selection. When you highlight text in Visual mode, the selection immediately bridges into px0's context actions—allowing you to press `Alt+C` to copy a reference, `Alt+A` to copy formatted context for an LLM, or `Alt+E` to dispatch an edit to your coding agent.
+BoomIDE's Vim mode brings the speed and ergonomics of modal motions into the code viewer. Because BoomIDE is focused on code reading and auditing, Vim mode focuses on navigation, scrolling, line jumping, and range selection. When you highlight text in Visual mode, the selection immediately bridges into BoomIDE's context actions—allowing you to press `Alt+C` to copy a reference, `Alt+A` to copy formatted context for an LLM, or `Alt+E` to dispatch an edit to your coding agent.
 
 ---
 

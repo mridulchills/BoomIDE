@@ -20,7 +20,7 @@ func (m *Model) View() tea.View {
 	v.MouseMode = tea.MouseModeCellMotion
 	v.BackgroundColor = m.th.Base
 	v.ForegroundColor = m.th.Text
-	v.WindowTitle = "px0 " + m.meta.Name
+	v.WindowTitle = "BoomIDE " + m.meta.Name
 	// Super (Cmd) chords arrive only when the terminal reports them via the
 	// kitty keyboard protocol; plain terminals keep working with single keys.
 	v.KeyboardEnhancements.ReportAlternateKeys = true
@@ -32,7 +32,7 @@ func (m *Model) render() string {
 		return ""
 	}
 	if m.w < 20 || m.h < 5 {
-		return "px0: window too small"
+		return "BoomIDE: window too small"
 	}
 	rows := make([]string, 0, m.h)
 	rows = append(rows, m.header())
@@ -55,7 +55,7 @@ func (m *Model) render() string {
 
 func (m *Model) header() string {
 	th := m.th
-	left := theme.Paint(" px0 ", th.Crust, th.Mauve, true)
+	left := theme.Paint(" BoomIDE ", th.Crust, th.Mauve, true)
 	name := m.meta.Name
 	if name == "" {
 		name = "…"

@@ -1,6 +1,6 @@
 ---
 name: Feature Request
-about: Propose a feature, enhancement, or capability for px0
+about: Propose a feature, enhancement, or capability for BoomIDE
 title: "[FEATURE] "
 labels: ["enhancement"]
 assignees: ""
