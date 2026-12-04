@@ -1,6 +1,9 @@
 package hunkpatch
 
 import (
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -30,9 +33,9 @@ func TestWholeHunk(t *testing.T) {
 }
 
 func TestStagePartial(t *testing.T) {
-	// pick old1 (1) and new1 (3): old2 stays, new2/new3 are left out.
+	// pick old1 (1) and new1 (3): old2 stays after new1, new2/new3 are left out.
 	got, ok := Build(hunk(), map[int]bool{1: true, 3: true}, engine.HunkStage)
-	want := "@@ -10,4 +10,4 @@ func f()\n keep\n-old1\n old2\n+new1\n tail"
+	want := "@@ -10,4 +10,4 @@ func f()\n keep\n-old1\n+new1\n old2\n tail"
 	if !ok || got != want {
 		t.Errorf("got %q ok=%v", got, ok)
 	}
@@ -41,11 +44,85 @@ func TestStagePartial(t *testing.T) {
 func TestUnstagePartial(t *testing.T) {
 	h := hunk()
 	h.NewStart = 20
-	// pick old2 (2) and new3 (5): old1 stays deleted, new1/new2 stay in the index.
+	// pick old2 (2) and new3 (5): old1 stays deleted, new1/new2 stay in the
+	// index, and old2 comes back between them, where it was paired.
 	got, ok := Build(h, map[int]bool{2: true, 5: true}, engine.HunkUnstage)
-	want := "@@ -20,5 +20,5 @@ func f()\n keep\n-old2\n new1\n new2\n+new3\n tail"
+	want := "@@ -20,5 +20,5 @@ func f()\n keep\n new1\n-old2\n new2\n+new3\n tail"
 	if !ok || got != want {
 		t.Errorf("got %q ok=%v", got, ok)
+	}
+}
+
+// replaced is the hunk git prints for f3, f4 replaced by f3', f4' in a
+// six-line file; each side-by-side row pairs fN with fN'.
+func replaced() engine.Hunk {
+	return engine.Hunk{OldStart: 1, NewStart: 1, Rows: []engine.Row{
+		{Kind: engine.Context, OldLine: 1, NewLine: 1, Text: "f1"},
+		{Kind: engine.Context, OldLine: 2, NewLine: 2, Text: "f2"},
+		{Kind: engine.Del, OldLine: 3, Text: "f3"},
+		{Kind: engine.Del, OldLine: 4, Text: "f4"},
+		{Kind: engine.Add, NewLine: 3, Text: "f3'"},
+		{Kind: engine.Add, NewLine: 4, Text: "f4'"},
+		{Kind: engine.Context, OldLine: 5, NewLine: 5, Text: "f5"},
+		{Kind: engine.Context, OldLine: 6, NewLine: 6, Text: "f6"},
+	}}
+}
+
+// applyToIndex stages index as calc.txt in a fresh repository, applies patch
+// to the index the way the engine does, and returns the index's calc.txt.
+func applyToIndex(t *testing.T, index, patch string, action engine.HunkAction) string {
+	t.Helper()
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not on PATH")
+	}
+	dir := t.TempDir()
+	git := func(stdin string, args ...string) string {
+		t.Helper()
+		cmd := exec.Command("git", args...)
+		cmd.Dir = dir
+		cmd.Env = append(os.Environ(), "GIT_CONFIG_GLOBAL="+os.DevNull, "GIT_CONFIG_NOSYSTEM=1")
+		cmd.Stdin = strings.NewReader(stdin)
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+		return string(out)
+	}
+	git("", "init", "-q")
+	if err := os.WriteFile(filepath.Join(dir, "calc.txt"), []byte(index), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	git("", "add", "calc.txt")
+	full := "diff --git a/calc.txt b/calc.txt\n--- a/calc.txt\n+++ b/calc.txt\n" + patch + "\n"
+	args := []string{"apply", "--unidiff-zero", "--whitespace=nowarn", "--cached"}
+	if action == engine.HunkUnstage {
+		args = append(args, "-R")
+	}
+	git(full, append(args, "-")...)
+	return git("", "show", ":calc.txt")
+}
+
+func TestStageOneRowKeepsLineOrder(t *testing.T) {
+	// The index holds HEAD; stage only the f3 -> f3' row.
+	patch, ok := Build(replaced(), map[int]bool{2: true, 4: true}, engine.HunkStage)
+	if !ok {
+		t.Fatal("no patch")
+	}
+	got := applyToIndex(t, "f1\nf2\nf3\nf4\nf5\nf6\n", patch, engine.HunkStage)
+	if want := "f1\nf2\nf3'\nf4\nf5\nf6\n"; got != want {
+		t.Errorf("index = %q, want %q\npatch:\n%s", got, want, patch)
+	}
+}
+
+func TestUnstageOneRowKeepsLineOrder(t *testing.T) {
+	// The whole replacement is staged; unstage only the f4 -> f4' row.
+	patch, ok := Build(replaced(), map[int]bool{3: true, 5: true}, engine.HunkUnstage)
+	if !ok {
+		t.Fatal("no patch")
+	}
+	got := applyToIndex(t, "f1\nf2\nf3'\nf4'\nf5\nf6\n", patch, engine.HunkUnstage)
+	if want := "f1\nf2\nf3'\nf4\nf5\nf6\n"; got != want {
+		t.Errorf("index = %q, want %q\npatch:\n%s", got, want, patch)
 	}
 }
 

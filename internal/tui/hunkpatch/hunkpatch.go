@@ -28,7 +28,8 @@ func Build(h engine.Hunk, picked map[int]bool, action engine.HunkAction) (string
 	var body strings.Builder
 	var oldN, newN int
 	changed, all := false, true
-	for i, r := range h.Rows {
+	emit := func(i int) {
+		r := h.Rows[i]
 		take := picked == nil || picked[i]
 		switch r.Kind {
 		case engine.Context:
@@ -62,6 +63,34 @@ func Build(h engine.Hunk, picked map[int]bool, action engine.HunkAction) (string
 				all = false
 			default:
 				all = false // stays deleted
+			}
+		}
+	}
+	for i := 0; i < len(h.Rows); {
+		if picked == nil || h.Rows[i].Kind == engine.Context {
+			emit(i) // a whole hunk keeps git's own line order
+			i++
+			continue
+		}
+		// A change block: git emits its deletions, then its additions. Write
+		// them in the side-by-side pairs the reviewer picked from (the k-th
+		// deletion, then the k-th addition), so a line kept as context stays
+		// in its place next to the lines picked around it.
+		dels := i
+		for i < len(h.Rows) && h.Rows[i].Kind == engine.Del {
+			i++
+		}
+		adds := i
+		for i < len(h.Rows) && h.Rows[i].Kind == engine.Add {
+			i++
+		}
+		nDel, nAdd := adds-dels, i-adds
+		for k := 0; k < nDel || k < nAdd; k++ {
+			if k < nDel {
+				emit(dels + k)
+			}
+			if k < nAdd {
+				emit(adds + k)
 			}
 		}
 	}
