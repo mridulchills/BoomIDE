@@ -6,9 +6,9 @@ diff on the right. It is built for reading what a coding agent changed and
 moving around the code; it never edits files.
 
 The terminal UI is a client of the same engine the browser UI uses. It lives
-entirely under `internal/tui/` plus one small command file (`tui_cmd.go`) and a
-short `tui` dispatch in `main.go`. Nothing under `web/` is touched, so syncing
-from upstream stays conflict-free.
+entirely under `internal/tui/` plus two small command files (`tui_cmd.go` and
+`herdr_cmd.go`) and short `tui` and `herdr` dispatches in `main.go`. Nothing
+under `web/` is touched, so syncing from upstream stays conflict-free.
 
 ## How it reaches the engine
 
