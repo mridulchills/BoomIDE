@@ -113,7 +113,7 @@ func (f *finder) Update(msg tea.Msg, h app.Host) tea.Cmd {
 		// A refresh can insert better matches above the selected row; keep the
 		// cursor on the file the reviewer chose, not on the same index.
 		prev := ""
-		if f.list.cur >= 0 && f.list.cur < len(f.res) {
+		if msg.seq != f.queried && f.list.cur >= 0 && f.list.cur < len(f.res) {
 			prev = f.res[f.list.cur].Path
 		}
 		f.err, f.res, f.indexing = "", msg.resp.Results, msg.resp.Indexing

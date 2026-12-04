@@ -252,6 +252,42 @@ func TestFinderRefreshKeepsCursorOnTheChosenFile(t *testing.T) {
 	h.waitFor("web/main.go")
 }
 
+// A query edit starts the cursor at the top match, even when the old top
+// still matches the new query further down.
+func TestFinderQueryEditStartsAtTheTopMatch(t *testing.T) {
+	h := newHarness(t, projectFiles())
+	h.start(140, 40)
+	h.press("cmd+p")
+	h.typeText("main")
+	h.waitFor("1 of 1 shown")
+	h.must("src/main.go")
+	h.press("backspace", "backspace", "backspace")
+	h.waitFor("of 3 shown")
+	h.must("1 of 3 shown")
+	top := h.finder.res[0].Path
+	if top == "src/main.go" {
+		t.Fatalf("fixture: top match for m is %q, want another file", top)
+	}
+	h.press("enter")
+	h.waitFor("lines")
+	h.must(" " + top)
+
+	// Enter typed ahead of the answer opens its top match too.
+	h.press("esc")
+	h.must("❯ m")
+	h.typeText("ain")
+	h.waitFor("1 of 1 shown")
+	h.files.FindDelay = 100 * time.Millisecond
+	for range "ain" {
+		h.send(keyMsg("backspace"))
+	}
+	h.send(keyMsg("enter"))
+	h.waitFor("Ln 1/")
+	if h.viewer.path != top {
+		t.Errorf("opened %q, want %q, the top match for m", h.viewer.path, top)
+	}
+}
+
 func TestFinderMouse(t *testing.T) {
 	h := newHarness(t, projectFiles())
 	h.start(140, 40)
