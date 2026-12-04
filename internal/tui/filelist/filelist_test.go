@@ -197,6 +197,9 @@ func TestTitled(t *testing.T) {
 	}
 	if i := Index(items, engine.Key{Path: "b/c.go", Group: 100}); i != 2 {
 		t.Errorf("Index = %d", i)
+	}
+}
+
 func TestHorizontalScroll(t *testing.T) {
 	th := theme.Mocha()
 	items := []Item{{Change: engine.Change{Path: "internal/deeply/nested/dir/" + strings.Repeat("n", 30) + ".go", Status: "M"}}}
