@@ -23,6 +23,7 @@ import (
 	"px0/internal/tui/app"
 	"px0/internal/tui/engine"
 	"px0/internal/tui/keymap"
+	"px0/internal/tui/selection"
 )
 
 // Actions this package registers, and the keys it binds them to.
@@ -59,7 +60,10 @@ type Opener interface {
 type Session struct {
 	Client engine.Client
 	API    engine.PRAPI
-	Close  func()
+	// Root is the directory the pull request is checked out in. Paths in the
+	// diff and in comments are relative to it; it is told to the agent.
+	Root  string
+	Close func()
 }
 
 // Config wires a Reviewer.
@@ -121,6 +125,9 @@ func (r *Reviewer) Extend(cfg *app.Config) {
 		cfg.Keys = keymap.Default()
 	}
 	r.keys = cfg.Keys
+	if cfg.Sink != nil {
+		cfg.Sink = &contextSink{r: r, next: cfg.Sink}
+	}
 	for _, b := range []keymap.Binding{
 		{Keys: []string{"R"}, Action: ActList, Context: keymap.Global, Help: "pull requests: list open ones, open one"},
 		{Keys: []string{"c"}, Action: ActComment, Context: keymap.Diff, Help: "PR: comment on the selected lines"},
@@ -145,6 +152,43 @@ func (r *Reviewer) Extend(cfg *app.Config) {
 		ActComments:       r.actComments,
 		ActFix:            r.actComments,
 	})
+}
+
+// contextSink adds the open pull request to every selection sent while one is
+// open: a path in a pull request means the pull request's checkout, not the
+// agent's own, and may be a different branch.
+type contextSink struct {
+	r    *Reviewer
+	next selection.Sink
+}
+
+// Send implements selection.Sink.
+func (s *contextSink) Send(sel selection.Selection, comment string) error {
+	if a := s.r.active(); a != nil && sel.Context == "" {
+		sel.Context = prContext(a)
+	}
+	return s.next.Send(sel, comment)
+}
+
+// prContext says which pull request, branches and commit a path belongs to,
+// and where that version is checked out.
+func prContext(a *active) string {
+	in := a.info
+	head := in.HeadSHA
+	if len(head) > 7 {
+		head = head[:7]
+	}
+	line := fmt.Sprintf("PR #%d (%s -> %s", in.Number, in.Head, in.Base)
+	if head != "" {
+		line += ", head " + head
+	}
+	line += ")"
+	if a.sess.Root != "" {
+		line += "\nPaths below are relative to the PR checkout: " + a.sess.Root
+	} else {
+		line += "\nPaths below are in the PR's head version, which may differ from the local checkout"
+	}
+	return line
 }
 
 // Active returns the pull request under review, if any.

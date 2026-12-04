@@ -59,6 +59,10 @@ type PRComment struct {
 	Line      int    `json:"line,omitempty"`
 	Side      string `json:"side,omitempty"`
 	InReplyTo int64  `json:"inReplyTo,omitempty"`
+	// Outdated marks a review comment whose line no longer exists in the
+	// pull request's current diff. Line then holds the line number in the
+	// commit the comment was written on, not in the head.
+	Outdated  bool   `json:"outdated,omitempty"`
 	Author    string `json:"author"`
 	AvatarURL string `json:"avatarUrl,omitempty"`
 	Body      string `json:"body"`
@@ -748,11 +752,12 @@ func (c ghReviewComment) toPRComment() PRComment {
 	// An outdated review comment (its line since edited elsewhere in the
 	// diff) has line == null; original_line still says where it was.
 	line := c.Line
-	if line == 0 {
-		line = c.OriginalLine
+	outdated := false
+	if line == 0 && c.OriginalLine > 0 {
+		line, outdated = c.OriginalLine, true
 	}
 	return PRComment{
-		ID: c.ID, Kind: "review", Path: c.Path, Line: line, Side: c.Side, InReplyTo: c.InReplyToID,
+		ID: c.ID, Kind: "review", Path: c.Path, Line: line, Side: c.Side, InReplyTo: c.InReplyToID, Outdated: outdated,
 		Author: c.User.Login, AvatarURL: c.User.AvatarURL, Body: c.Body, CreatedAt: c.CreatedAt, URL: c.HTMLURL,
 	}
 }

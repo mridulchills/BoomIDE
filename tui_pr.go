@@ -61,6 +61,7 @@ func (o tuiPROpener) Open(ctx context.Context, rawURL string, progress func(stri
 	return prreview.Session{
 		Client: engine.NewHTTP(base, nil),
 		API:    engine.NewPRHTTP(base, nil),
+		Root:   pr.Root(),
 		Close:  func() { stop(); pr.Close() },
 	}, nil
 }

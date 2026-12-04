@@ -241,6 +241,21 @@ How it fits together:
   `selection.Selection` for the highlighted comment's file and line and hands
   it, with the comment, to `Host.SendToAgent`: the same herdr hand-off as `a`
   (see Sending to the agent). If the send fails, the error stays in the panel.
+- **Which pull request the agent is told about.** The agent works in the local
+  checkout, which may be on another branch, so while a pull request is open
+  every message to the agent (`a` and `f`) starts with
+  `PR #N (head -> base, head <short sha>)` and the path of the pull request's
+  checkout, which the paths below it are relative to
+  (`prreview.Session.Root`). `Reviewer.Extend` adds this by wrapping the app's
+  sink (`Selection.Context`); outside a pull request nothing is added.
+- **Outdated and file-level comments.** GitHub returns `line: null` for a
+  comment whose line was changed by a later push. The engine keeps `line` as the
+  commit-time line (existing field, unchanged) and adds `outdated: true` to
+  `/api/pr/existing-comments`. The TUI does not draw an outdated comment in the
+  diff (its line number belongs to an older commit); `C` lists it as
+  `path:N (outdated)`, and `f` sends that location with an "outdated comment"
+  note and no code. A comment on a whole file is listed as `path (file)` and sent
+  as the path alone (`Selection.FileOnly`), never as `path:0`.
 
 Keys: `R` list (any view), `c` comment on the selection (diff), `C` comments
 and drafts, `A` approve, `X` request changes, `M` merge, `f` fix with agent.

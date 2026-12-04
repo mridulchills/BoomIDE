@@ -149,7 +149,9 @@ func (s *store) notesFor(path string) []engine.Note {
 	defer s.mu.Unlock()
 	var notes []engine.Note
 	for _, c := range s.posted {
-		if c.Path == path && c.Line > 0 {
+		// An outdated comment's line number is from an earlier commit, so
+		// it has no place in the current diff: the comments panel lists it.
+		if c.Path == path && c.Line > 0 && !c.Outdated {
 			head := "@" + c.Author
 			if c.ReplyTo != 0 {
 				head += " (reply)"

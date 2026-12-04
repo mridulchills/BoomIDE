@@ -34,7 +34,7 @@ func TestPRHTTPReads(t *testing.T) {
 	mux.HandleFunc("/api/pr/existing-comments", func(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprint(w, `{"issueComments":[{"id":1,"body":"top"}],"reviewComments":[
 			{"id":5,"path":"a.go","line":3,"side":"RIGHT","author":"bob","body":"hm","url":"u5"},
-			{"id":6,"path":"a.go","line":2,"side":"LEFT","inReplyTo":5,"author":"ann","body":"re"}]}`)
+			{"id":6,"path":"a.go","line":2,"side":"LEFT","inReplyTo":5,"outdated":true,"author":"ann","body":"re"}]}`)
 	})
 	mux.HandleFunc("/api/pr/comments", func(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprint(w, `{"comments":[{"id":9,"path":"b.go","line":4,"side":"LEFT","body":"draft"}]}`)
@@ -68,7 +68,7 @@ func TestPRHTTPReads(t *testing.T) {
 	if cs[0] != (PRComment{ID: 5, Path: "a.go", Line: 3, Author: "bob", Body: "hm", URL: "u5"}) {
 		t.Errorf("comment 0 = %+v", cs[0])
 	}
-	if !cs[1].Old || cs[1].ReplyTo != 5 {
+	if !cs[1].Old || cs[1].ReplyTo != 5 || !cs[1].Outdated || cs[0].Outdated {
 		t.Errorf("comment 1 = %+v, want old side reply to 5", cs[1])
 	}
 	ds, err := c.Drafts(ctx)

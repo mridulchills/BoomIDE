@@ -462,9 +462,48 @@ func TestFixSendsTheCommentToTheAgent(t *testing.T) {
 	h.key("enter")
 	h.wantScreen("Sent a.go:2 to the agent")
 	h.wantNoScreen("Review comments on")
-	want := selection.Selection{Path: "a.go", Side: selection.New, StartLine: 2, EndLine: 2, Text: "func A() {}"}
+	want := selection.Selection{Path: "a.go", Side: selection.New, StartLine: 2, EndLine: 2, Text: "func A() {}", Context: wantContext}
 	if len(h.sink.sels) != 1 || h.sink.sels[0] != want || h.sink.comments[0] != "@bob: why not return an error?" {
 		t.Errorf("sink got %+v %q", h.sink.sels, h.sink.comments)
+	}
+}
+
+// wantContext is what the agent is told about pull request 7 in newWorld.
+const wantContext = "PR #7 (add-a -> main, head abcdef1)\nPaths below are relative to the PR checkout: /tmp/px0-pr-7"
+
+func TestFixOfOutdatedAndFileCommentsDoesNotClaimALine(t *testing.T) {
+	w := newWorld()
+	w.prAPI.Existing = []engine.PRComment{
+		{ID: 5, Path: "a.go", Line: 12, Outdated: true, Author: "bob", Body: "old spot"},
+		{ID: 6, Path: "a.go", Line: 0, Author: "cy", Body: "whole file"},
+	}
+	h := newHarness(t, w)
+	h.openPR()
+	h.wantNoScreen("old spot") // an outdated comment is not drawn at a line of the current diff
+	h.key("f")
+	h.wantScreen("a.go (file)", "a.go:12 (outdated)")
+	h.wantNoScreen("a.go:0")
+	h.key("enter") // sorted by line: the file-level comment is first
+	if len(h.sink.sels) != 1 || h.sink.sels[0].Ref() != "a.go" || !h.sink.sels[0].FileOnly || h.sink.sels[0].Text != "" || h.sink.sels[0].Context != wantContext {
+		t.Fatalf("file comment sent as %+v", h.sink.sels)
+	}
+	h.key("f", "j", "enter")
+	got := h.sink.sels[1]
+	if got.StartLine != 12 || got.Text != "" || !strings.Contains(got.Note, "outdated") || got.Context != wantContext {
+		t.Errorf("outdated comment sent as %+v", got)
+	}
+}
+
+func TestAIncludesThePullRequestOnlyWhileOneIsOpen(t *testing.T) {
+	w := newWorld()
+	h := newHarness(t, w)
+	sel := selection.Selection{Path: "local.go", StartLine: 1, EndLine: 1, Text: "x"}
+	if err := h.m.SendToAgent(sel, "hi"); err != nil || h.sink.sels[0].Context != "" {
+		t.Fatalf("outside a PR: %+v %v", h.sink.sels, err)
+	}
+	h.openPR()
+	if err := h.m.SendToAgent(sel, "hi"); err != nil || h.sink.sels[1].Context != wantContext {
+		t.Fatalf("in a PR: %+v %v", h.sink.sels, err)
 	}
 }
 

@@ -16,6 +16,10 @@ func TestSelection(t *testing.T) {
 			t.Errorf("%+v should be empty", e)
 		}
 	}
+	file := Selection{Path: "a.go", FileOnly: true}
+	if file.Empty() || file.Lines() != 0 || file.Ref() != "a.go" || !(Selection{FileOnly: true}).Empty() {
+		t.Errorf("file-only = %v %d %q", file.Empty(), file.Lines(), file.Ref())
+	}
 	if New.String() != "new" || Old.String() != "old" {
 		t.Error("Side.String")
 	}

@@ -173,6 +173,7 @@ func (p *PRHTTP) Comments(ctx context.Context) ([]PRComment, error) {
 			Line      int    `json:"line"`
 			Side      string `json:"side"`
 			InReplyTo int64  `json:"inReplyTo"`
+			Outdated  bool   `json:"outdated"`
 			Author    string `json:"author"`
 			Body      string `json:"body"`
 			URL       string `json:"url"`
@@ -183,7 +184,7 @@ func (p *PRHTTP) Comments(ctx context.Context) ([]PRComment, error) {
 	}
 	out := make([]PRComment, len(r.Review))
 	for i, c := range r.Review {
-		out[i] = PRComment{ID: c.ID, Path: StripControl(c.Path), Line: c.Line, Old: strings.EqualFold(c.Side, "LEFT"),
+		out[i] = PRComment{ID: c.ID, Path: StripControl(c.Path), Line: c.Line, Old: strings.EqualFold(c.Side, "LEFT"), Outdated: c.Outdated,
 			ReplyTo: c.InReplyTo, Author: StripControl(c.Author), Body: StripControl(c.Body), URL: StripControl(c.URL)}
 	}
 	return out, nil

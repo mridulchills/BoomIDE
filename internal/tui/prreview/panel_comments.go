@@ -36,11 +36,27 @@ type entry struct {
 	path  string
 	line  int
 	old   bool
-	who   string
-	body  string
+	// outdated: line is its number in the commit the comment was written
+	// on; the line has since changed.
+	outdated bool
+	who      string
+	body     string
 }
 
-func (e entry) ref() string { return fmt.Sprintf("%s:%d", e.path, e.line) }
+// ref names where the comment is: path:line, or just the path for a comment on
+// the whole file, and "(outdated)" for one whose line has since changed.
+func (e entry) ref() string {
+	switch {
+	case e.line <= 0:
+		return e.path + " (file)"
+	case e.outdated:
+		return fmt.Sprintf("%s:%d (outdated)", e.path, e.line)
+	}
+	return fmt.Sprintf("%s:%d", e.path, e.line)
+}
+
+// current reports whether the comment points at a line of the current diff.
+func (e entry) current() bool { return e.line > 0 && !e.outdated }
 
 // commentsPanel lists the pull request's review comments and drafts. d deletes
 // a draft; Enter or f hands the highlighted comment and its code location to
@@ -67,7 +83,7 @@ func (p *commentsPanel) start(a *active, path string, sel selection.Selection) {
 	posted, drafts := a.store.all()
 	p.items = p.items[:0]
 	for _, c := range posted {
-		p.items = append(p.items, entry{id: c.ID, path: c.Path, line: c.Line, old: c.Old, who: "@" + c.Author, body: c.Body})
+		p.items = append(p.items, entry{id: c.ID, path: c.Path, line: c.Line, old: c.Old, outdated: c.Outdated, who: "@" + c.Author, body: c.Body})
 	}
 	for _, d := range drafts {
 		p.items = append(p.items, entry{draft: true, id: d.ID, path: d.Path, line: d.Line, old: d.Old, who: "draft", body: d.Body})
@@ -84,7 +100,7 @@ func (p *commentsPanel) start(a *active, path string, sel selection.Selection) {
 		if e.path == path && !inFile {
 			p.cursor, inFile = i, true
 		}
-		if !sel.Empty() && e.path == sel.Path && e.line >= sel.StartLine && e.line <= sel.EndLine {
+		if !sel.Empty() && e.current() && e.path == sel.Path && e.line >= sel.StartLine && e.line <= sel.EndLine {
 			p.cursor = i
 			break
 		}
@@ -173,6 +189,9 @@ func (p *commentsPanel) readText(it entry) tea.Cmd {
 // lineText reads the text of the line a comment is on from the pull request's
 // diff. It is best effort: "" when the line is not in the diff.
 func lineText(ctx context.Context, cl engine.Client, it entry) string {
+	if !it.current() {
+		return ""
+	}
 	snap, err := cl.Changes(ctx)
 	if err != nil {
 		return ""
@@ -209,6 +228,15 @@ func (p *commentsPanel) handOff(m textMsg, h app.Host) tea.Cmd {
 		side = selection.Old
 	}
 	sel := selection.Selection{Path: m.item.path, Side: side, StartLine: m.item.line, EndLine: m.item.line, Text: m.text}
+	switch {
+	case m.item.line <= 0:
+		sel = selection.Selection{Path: m.item.path, FileOnly: true, Note: "comment on the whole file"}
+	case m.item.outdated:
+		// The code at this line number is not what the reviewer saw, so no
+		// code is sent: only where the comment was written.
+		sel.Text = ""
+		sel.Note = "outdated comment: this is the line number in an earlier commit, not in the PR head; the code has changed since"
+	}
 	if err := h.SendToAgent(sel, m.item.who+": "+m.item.body); err != nil {
 		p.err = "agent: " + err.Error()
 		return nil
