@@ -74,7 +74,7 @@ func newWorld() *world {
 		engine.Snapshot{Git: true, Changes: []engine.Change{{Path: "a.go", Group: engine.Unstaged, Status: "M"}}},
 		map[engine.Key]engine.FileDiff{{Path: "a.go", Group: engine.Unstaged}: prDiff()})
 	w.prAPI = &engine.FakePR{
-		PR:        engine.PRInfo{Number: 7, Title: "Add A", Author: "ann", Base: "main", Head: "add-a", HeadSHA: "abcdef1234567890", WriteAccess: true},
+		PR:        engine.PRInfo{Number: 7, Title: "Add A", Author: "ann", Base: "main", Head: "add-a", HeadOwner: "o", HeadSHA: "abcdef1234567890", WriteAccess: true},
 		ForgeInfo: engine.PRForge{Label: "GitHub", HasToken: true, Source: "gh", CLI: "gh auth login"},
 		Existing:  []engine.PRComment{{ID: 5, Path: "a.go", Line: 2, Author: "bob", Body: "why not return an error?"}},
 		Status: engine.PRMergeStatus{State: "clean", CanMerge: true, Methods: []string{"squash", "merge"}, Base: "main",

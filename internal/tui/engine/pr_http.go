@@ -123,6 +123,7 @@ func (p *PRHTTP) Info(ctx context.Context) (PRInfo, error) {
 		Author      string `json:"author"`
 		Base        string `json:"base"`
 		Head        string `json:"head"`
+		HeadOwner   string `json:"headOwner"`
 		State       string `json:"state"`
 		Merged      bool   `json:"merged"`
 		WriteAccess bool   `json:"writeAccess"`
@@ -135,7 +136,7 @@ func (p *PRHTTP) Info(ctx context.Context) (PRInfo, error) {
 		return PRInfo{}, err
 	}
 	return PRInfo{Number: r.Number, Title: StripControl(r.Title), Author: StripControl(r.Author), URL: StripControl(r.URL),
-		Base: StripControl(r.Base), Head: StripControl(r.Head), HeadSHA: StripControl(r.HeadSHA), State: StripControl(r.State),
+		Base: StripControl(r.Base), Head: StripControl(r.Head), HeadOwner: StripControl(r.HeadOwner), HeadSHA: StripControl(r.HeadSHA), State: StripControl(r.State),
 		Merged: r.Merged, ReadOnly: r.ReadOnly, WriteAccess: r.WriteAccess, Warning: StripControl(r.Warning)}, nil
 }
 

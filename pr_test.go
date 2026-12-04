@@ -437,6 +437,9 @@ func TestFetchPRMetaMerged(t *testing.T) {
 	if meta.MergedAt != "2026-09-20T10:00:00Z" {
 		t.Errorf("meta.MergedAt = %q, want timestamp", meta.MergedAt)
 	}
+	if meta.HeadOwner != "alice" || !meta.HeadIsFork {
+		t.Errorf("head owner = %q, fork = %v, want alice's fork", meta.HeadOwner, meta.HeadIsFork)
+	}
 }
 
 func TestCheckoutPRMergedAlwaysProceeds(t *testing.T) {

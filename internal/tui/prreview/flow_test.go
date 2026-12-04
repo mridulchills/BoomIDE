@@ -470,9 +470,83 @@ func TestFixSendsTheCommentToTheAgent(t *testing.T) {
 }
 
 // wantContext is what the agent is told about pull request 7 in newWorld.
-const wantContext = "PR #7 (add-a -> main, head abcdef1)\n" +
+const wantContext = "PR #7 (o:add-a -> main, head abcdef1)\n" +
 	"Paths below are relative to the PR checkout /tmp/px0-pr-7, a temporary read-only reference that px0 deletes when it leaves the PR\n" +
-	"Make any fix on the head branch add-a in your own checkout"
+	"Make any fix on the head branch o:add-a in your own checkout"
+
+// A fork's branch is not in the reviewer's clone, and may share its name with
+// a branch that is: the agent must be told whose branch the fix goes on.
+func TestContextNamesTheForkThatHoldsTheHeadBranch(t *testing.T) {
+	w := newWorld()
+	w.prAPI.PR.Head, w.prAPI.PR.HeadOwner = "main", "contributor"
+	h := newHarness(t, w)
+	h.openPR()
+	if err := h.m.SendToAgent(selection.Selection{Path: "a.go", StartLine: 2, EndLine: 2, Text: "func A() {}"}, "hi"); err != nil {
+		t.Fatal(err)
+	}
+	want := "PR #7 (contributor:main -> main, head abcdef1)\n" +
+		"Paths below are relative to the PR checkout /tmp/px0-pr-7, a temporary read-only reference that px0 deletes when it leaves the PR\n" +
+		"Make any fix on the head branch contributor:main in your own checkout"
+	if got := h.sink.sels[0].Context; got != want {
+		t.Errorf("context = %q\nwant      %q", got, want)
+	}
+}
+
+// refreshAfterPush makes the forge return comments after a push, moves the
+// store's clock past commentTTL and reads a diff, which refreshes the comments
+// in the background the way the app's own diff reads do, then waits for it.
+func refreshAfterPush(t *testing.T, h *harness, w *world, comments []engine.PRComment) {
+	t.Helper()
+	w.prAPI.Existing = comments
+	st := h.rv.active().store
+	st.mu.Lock()
+	later := st.now().Add(commentTTL + time.Second)
+	st.now = func() time.Time { return later }
+	st.mu.Unlock()
+	if _, err := h.sw.Diff(context.Background(), "a.go", engine.Unstaged); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		st.mu.Lock()
+		done := st.fetched.Equal(later) && !st.refreshing
+		st.mu.Unlock()
+		if done {
+			return
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	t.Fatal("the comments were not refreshed")
+}
+
+// A push to another file moves GitHub's commit_id to the new head, where the
+// comment's line is the same; the line already known in the checkout stays.
+func TestCommentRefreshAfterAPushToAnotherFileKeepsTheLine(t *testing.T) {
+	const head, pushed = "abcdef1234567890", "fedcba9876543210"
+	w := newWorld()
+	w.prAPI.Existing = []engine.PRComment{
+		{ID: 5, Path: "a.go", Line: 2, Commit: head, OriginalCommit: "0123456", OriginalLine: 1, Author: "bob", Body: "why not return an error?"},
+	}
+	h := newHarness(t, w)
+	h.openPR()
+	refreshAfterPush(t, h, w, []engine.PRComment{
+		{ID: 5, Path: "a.go", Line: 2, Commit: pushed, OriginalCommit: "0123456", OriginalLine: 1, Author: "bob", Body: "why not return an error?"},
+	})
+	fd, err := h.sw.Diff(context.Background(), "a.go", engine.Unstaged)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(fd.Notes) != 1 || fd.Notes[0].Line != 2 {
+		t.Fatalf("notes after the refresh = %+v, want bob's at line 2", fd.Notes)
+	}
+	h.key("f")
+	h.wantNoScreen("(outdated)")
+	h.key("enter")
+	want := selection.Selection{Path: "a.go", Side: selection.New, StartLine: 2, EndLine: 2, Text: "func A() {}", Context: wantContext}
+	if len(h.sink.sels) != 1 || h.sink.sels[0] != want {
+		t.Fatalf("bob's comment sent as %+v", h.sink.sels)
+	}
+}
 
 // After the author pushes, GitHub counts lines in the new head, but the
 // checkout stays at the head it was opened at. The 60-second comment refresh
@@ -489,24 +563,11 @@ func TestCommentRefreshAfterAPushKeepsTheCheckoutsLines(t *testing.T) {
 	h.wantScreen("▌ why not return an error?")
 
 	// The push adds 10 lines above bob's line; ann comments on the new head.
-	w.prAPI.Existing = []engine.PRComment{
+	refreshAfterPush(t, h, w, []engine.PRComment{
 		{ID: 5, Path: "a.go", Line: 12, Commit: pushed, OriginalCommit: head, OriginalLine: 2, Author: "bob", Body: "why not return an error?"},
 		{ID: 6, Path: "a.go", Line: 3, Commit: pushed, OriginalCommit: pushed, OriginalLine: 3, Author: "ann", Body: "pushed line"},
-	}
-	st := h.rv.active().store
-	st.mu.Lock()
-	later := st.now().Add(commentTTL + time.Second)
-	st.now = func() time.Time { return later }
-	st.mu.Unlock()
-	ctx := context.Background()
-	if _, err := h.sw.Diff(ctx, "a.go", engine.Unstaged); err != nil { // starts the refresh
-		t.Fatal(err)
-	}
-	deadline := time.Now().Add(5 * time.Second)
-	for n, _ := st.counts(); n != 2 && time.Now().Before(deadline); n, _ = st.counts() {
-		time.Sleep(5 * time.Millisecond)
-	}
-	fd, err := h.sw.Diff(ctx, "a.go", engine.Unstaged)
+	})
+	fd, err := h.sw.Diff(context.Background(), "a.go", engine.Unstaged)
 	if err != nil {
 		t.Fatal(err)
 	}

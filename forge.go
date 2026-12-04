@@ -44,6 +44,7 @@ type PRMeta struct {
 	BaseRef          string
 	HeadRef          string
 	HeadSHA          string
+	HeadOwner        string // owner of the repository HeadRef is in (GitHub only)
 	HeadRepoCloneURL string
 	HeadIsFork       bool
 }
@@ -662,6 +663,7 @@ func fetchPRMeta(ctx context.Context, owner, repo string, num int, token string)
 	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
 		return PRMeta{}, err
 	}
+	headOwner, _, _ := strings.Cut(out.Head.Repo.FullName, "/")
 	m := PRMeta{
 		Number:           out.Number,
 		Title:            out.Title,
@@ -673,6 +675,7 @@ func fetchPRMeta(ctx context.Context, owner, repo string, num int, token string)
 		BaseRef:          out.Base.Ref,
 		HeadRef:          out.Head.Ref,
 		HeadSHA:          out.Head.SHA,
+		HeadOwner:        headOwner,
 		HeadRepoCloneURL: out.Head.Repo.CloneURL,
 	}
 	m.HeadIsFork = out.Head.Repo.FullName != "" && !strings.EqualFold(out.Head.Repo.FullName, owner+"/"+repo)

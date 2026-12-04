@@ -172,12 +172,17 @@ func (s *contextSink) Send(sel selection.Selection, comment string) error {
 
 // prContext says which pull request, branches and commit a path belongs to,
 // where that version is checked out, and where a fix goes: px0's checkout is
-// removed when it leaves the pull request, so work done there is lost.
+// removed when it leaves the pull request, so work done there is lost. The
+// head is named owner:branch, since a fork's branch is not in the base's clone.
 func prContext(a *active) string {
 	in := a.info
-	line := fmt.Sprintf("PR #%d (%s -> %s", in.Number, in.Head, in.Base)
-	if head := shortSHA(in.HeadSHA); head != "" {
-		line += ", head " + head
+	head := in.Head
+	if in.HeadOwner != "" {
+		head = in.HeadOwner + ":" + in.Head
+	}
+	line := fmt.Sprintf("PR #%d (%s -> %s", in.Number, head, in.Base)
+	if sha := shortSHA(in.HeadSHA); sha != "" {
+		line += ", head " + sha
 	}
 	line += ")"
 	if a.sess.Root != "" {
@@ -186,7 +191,7 @@ func prContext(a *active) string {
 	} else {
 		line += "\nPaths below are in the PR's head version, which may differ from the local checkout"
 	}
-	return line + "\nMake any fix on the head branch " + in.Head + " in your own checkout"
+	return line + "\nMake any fix on the head branch " + head + " in your own checkout"
 }
 
 // shortSHA abbreviates a commit to the 7 characters git shows.

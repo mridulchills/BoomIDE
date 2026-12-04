@@ -34,6 +34,7 @@ type PRInfo struct {
 	URL         string
 	Base        string // the branch it merges into
 	Head        string // the branch it comes from
+	HeadOwner   string // owner of the repository Head is in: a fork's, not the base's
 	HeadSHA     string
 	State       string
 	Merged      bool

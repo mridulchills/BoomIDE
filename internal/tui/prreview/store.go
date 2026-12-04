@@ -58,15 +58,27 @@ func (s *store) load(ctx context.Context) error {
 	return derr
 }
 
-// refreshComments re-reads the posted comments from the forge.
+// refreshComments re-reads the posted comments from the forge. A line already
+// known to be counted in the checkout's commit stays: the checkout does not
+// move, so a later push that the forge counts lines in cannot change it.
 func (s *store) refreshComments(ctx context.Context) error {
 	posted, err := s.api.Comments(ctx)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.fetched = s.now() // an error is not retried on every redraw either
 	if err == nil {
+		known := map[int64]int{}
+		for _, c := range s.posted {
+			if !c.Outdated && c.Line > 0 && c.Commit == s.head {
+				known[c.ID] = c.Line
+			}
+		}
 		for i := range posted {
-			posted[i] = atHead(posted[i], s.head)
+			c := atHead(posted[i], s.head)
+			if line, ok := known[c.ID]; ok && c.Outdated {
+				c.Line, c.Commit, c.Outdated = line, s.head, false
+			}
+			posted[i] = c
 		}
 		s.posted = posted
 	}

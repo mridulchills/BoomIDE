@@ -244,11 +244,13 @@ How it fits together:
 - **Which pull request the agent is told about.** The agent works in the local
   checkout, which may be on another branch, so while a pull request is open
   every message to the agent (`a` and `f`) starts with
-  `PR #N (head -> base, head <short sha>)` and the path of the pull request's
-  checkout, which the paths below it are relative to
+  `PR #N (owner:head -> base, head <short sha>)` and the path of the pull
+  request's checkout, which the paths below it are relative to
   (`prreview.Session.Root`). It also says that checkout is a temporary
   read-only reference px0 deletes when it leaves the pull request, and that a
-  fix belongs on the head branch in the agent's own checkout.
+  fix belongs on the head branch `owner:head` in the agent's own checkout. The
+  owner is the head repository's (`headOwner` in `/api/pr/meta`), so a fork's
+  branch is never mistaken for a same-named branch of the base repository.
   `Reviewer.Extend` adds this by wrapping the app's sink (`Selection.Context`);
   outside a pull request nothing is added.
 - **Outdated and file-level comments.** GitHub counts a comment's `line` in its
@@ -261,7 +263,9 @@ How it fits together:
   at, so on every read of the comments (on open, then every 60 seconds) the
   store re-decides each one against that head (`atHead`): the line is kept only
   when it is counted in the checkout's commit, else the comment is outdated for
-  this checkout, at its original line. The TUI does not draw an outdated comment
+  this checkout, at its original line. A line once known to be counted in the
+  checkout's commit is kept on later reads, after GitHub has moved `commit_id`
+  to a newer push. The TUI does not draw an outdated comment
   in the diff; `C` lists it as `path:N (outdated)`, and `f` sends that location
   with an "outdated comment" note naming the commit the line is in, and no
   code. A comment on a whole file is listed as `path (file)` and sent as the

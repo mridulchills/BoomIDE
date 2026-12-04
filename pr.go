@@ -652,6 +652,7 @@ func (p *prSession) metaMap(files map[string]string) map[string]any {
 		"author":          p.meta.Author,
 		"base":            p.meta.BaseRef,
 		"head":            p.meta.HeadRef,
+		"headOwner":       p.meta.HeadOwner,
 		"state":           p.meta.State,
 		"merged":          p.meta.Merged,
 		"mergedAt":        p.meta.MergedAt,

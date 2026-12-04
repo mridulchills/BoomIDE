@@ -25,7 +25,7 @@ func TestPRHTTPReads(t *testing.T) {
 		fmt.Fprint(w, `{"prs":[{"number":7,"title":"Fix it","author":"ann","url":"https://github.com/o/r/pull/7","draft":true,"review":"approved"}],"more":true}`)
 	})
 	mux.HandleFunc("/api/pr/meta", func(w http.ResponseWriter, r *http.Request) {
-		fmt.Fprint(w, `{"number":7,"title":"Fix it","author":"ann","base":"main","head":"fix","state":"open","merged":false,
+		fmt.Fprint(w, `{"number":7,"title":"Fix it","author":"ann","base":"main","head":"fix","headOwner":"ana","state":"open","merged":false,
 			"writeAccess":true,"readOnly":false,"diffBaseWarning":"w","headSHA":"abc","url":"u"}`)
 	})
 	mux.HandleFunc("/api/meta", func(w http.ResponseWriter, r *http.Request) {
@@ -52,7 +52,7 @@ func TestPRHTTPReads(t *testing.T) {
 		t.Fatalf("List = %+v, %v", list, err)
 	}
 	info, err := c.Info(ctx)
-	want := PRInfo{Number: 7, Title: "Fix it", Author: "ann", URL: "u", Base: "main", Head: "fix", HeadSHA: "abc",
+	want := PRInfo{Number: 7, Title: "Fix it", Author: "ann", URL: "u", Base: "main", Head: "fix", HeadOwner: "ana", HeadSHA: "abc",
 		State: "open", WriteAccess: true, Warning: "w"}
 	if err != nil || info != want {
 		t.Fatalf("Info = %+v, %v", info, err)
