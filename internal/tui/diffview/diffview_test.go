@@ -140,8 +140,8 @@ func TestTruncationAndPadding(t *testing.T) {
 					t.Errorf("w=%d unified=%v row %d width %d", w, unified, i, ansi.StringWidth(r))
 				}
 			}
-			if !strings.Contains(plain(rows[1]), "…") {
-				t.Errorf("long line not ellipsized: %q", plain(rows[1]))
+			if !strings.Contains(plain(rows[1]), "›") {
+				t.Errorf("long line not marked as continuing: %q", plain(rows[1]))
 			}
 		}
 	}
@@ -342,7 +342,7 @@ func TestNoteRowsAreDrawnAndNeverSelectable(t *testing.T) {
 			text = append(text, plain(r))
 		}
 		joined := strings.Join(text, "\n")
-		for _, want := range []string{"▌ @ann", "▌ draft", "▌ mine", "…"} {
+		for _, want := range []string{"▌ @ann", "▌ draft", "▌ mine", "›"} {
 			if !strings.Contains(joined, want) {
 				t.Errorf("unified=%v: missing %q in\n%s", unified, want, joined)
 			}
@@ -359,5 +359,176 @@ func TestNoteRowsAreDrawnAndNeverSelectable(t *testing.T) {
 		if sel.StartLine != 1 || sel.EndLine != 2 || sel.Text != "alpha\nbeta" {
 			t.Errorf("unified=%v: selection = %+v", unified, sel)
 		}
+	}
+}
+
+func longModel() *diffmodel.Model {
+	return diffmodel.New(engine.FileDiff{Path: "f.go", Hunks: []engine.Hunk{{
+		OldStart: 1, NewStart: 1, Section: "func long()",
+		Rows: []engine.Row{
+			{Kind: engine.Context, OldLine: 1, NewLine: 1, Text: "0123456789abcdefghijklmnopqrstuvwxyz"},
+			{Kind: engine.Del, OldLine: 2, Text: "old: " + strings.Repeat("o", 60)},
+			{Kind: engine.Add, NewLine: 2, Text: "new: " + strings.Repeat("n", 60)},
+		},
+	}}})
+}
+
+func TestHorizontalScrollShiftsTextNotGutters(t *testing.T) {
+	m := longModel()
+	for _, unified := range []bool{false, true} {
+		w := 40
+		base := plain(Render(m, Params{Unified: unified, Width: w, Height: 4, Cursor: -1}, th)[1])
+		if !strings.Contains(base, "0123") || !strings.HasSuffix(strings.TrimRight(base, " "), "›") {
+			t.Errorf("unified=%v offset 0 = %q", unified, base)
+		}
+		if strings.Contains(base, "‹") {
+			t.Errorf("unified=%v: nothing is hidden on the left at offset 0: %q", unified, base)
+		}
+		rows := Render(m, Params{Unified: unified, Width: w, Height: 4, HScroll: 10, Cursor: -1}, th)
+		got := plain(rows[1])
+		if ansi.StringWidth(rows[1]) != w {
+			t.Errorf("unified=%v scrolled row is %d wide", unified, ansi.StringWidth(rows[1]))
+		}
+		if !strings.Contains(got, "‹") || strings.Contains(got, "0123") || !strings.Contains(got, "bcde") {
+			t.Errorf("unified=%v offset 10 = %q", unified, got)
+		}
+		if !strings.Contains(got, "1 ") { // the line number stays put
+			t.Errorf("unified=%v gutter lost: %q", unified, got)
+		}
+	}
+}
+
+func TestHorizontalScrollKeepsColumnsAligned(t *testing.T) {
+	m := longModel()
+	row := plain(Render(m, Params{Width: 61, Height: 4, HScroll: 8, Cursor: -1}, th)[2])
+	left, right, ok := strings.Cut(row, "│")
+	if !ok {
+		t.Fatalf("no divider: %q", row)
+	}
+	// Both columns drop the same 8 cells: "old: " + 3 o's, "new: " + 3 n's.
+	if !strings.Contains(left, "ooooo") || strings.Contains(left, "old:") || !strings.Contains(right, "nnnnn") || strings.Contains(right, "new:") {
+		t.Errorf("columns did not scroll together: %q | %q", left, right)
+	}
+}
+
+func TestHorizontalScrollToTheEnd(t *testing.T) {
+	m := longModel()
+	for _, unified := range []bool{false, true} {
+		w := 40
+		max := MaxScroll(m, w, unified, 0)
+		if max <= 0 {
+			t.Fatalf("unified=%v MaxScroll = %d", unified, max)
+		}
+		rows := Render(m, Params{Unified: unified, Width: w, Height: 4, HScroll: max, Cursor: -1}, th)
+		if got := plain(rows[2]); strings.Contains(got, "›") || !strings.Contains(got, "ooo") {
+			t.Errorf("unified=%v at the end = %q", unified, got)
+		}
+		// One past the end is the caller's clamp, but rendering must not break.
+		rows = Render(m, Params{Unified: unified, Width: w, Height: 4, HScroll: max + 500, Cursor: -1}, th)
+		for _, r := range rows {
+			if ansi.StringWidth(r) != w {
+				t.Errorf("overscrolled row is %d wide", ansi.StringWidth(r))
+			}
+		}
+	}
+}
+
+func TestHeaderAndNoteRowsScroll(t *testing.T) {
+	m := diffmodel.New(engine.FileDiff{Path: "f.go", Hunks: []engine.Hunk{{
+		OldStart: 1, NewStart: 1, Section: "func " + strings.Repeat("h", 80),
+		Rows: []engine.Row{{Kind: engine.Context, OldLine: 1, NewLine: 1, Text: "x"}},
+	}}})
+	if got := MaxScroll(m, 40, false, 0); got < 40 {
+		t.Fatalf("header should extend the scroll range, got %d", got)
+	}
+	row := plain(Render(m, Params{Width: 40, Height: 2, HScroll: 30, Cursor: -1}, th)[0])
+	if !strings.HasPrefix(row, "‹") || !strings.Contains(row, "hhhh") || strings.Contains(row, "@@") {
+		t.Errorf("scrolled header = %q", row)
+	}
+	if end := plain(Render(m, Params{Width: 40, Height: 2, HScroll: MaxScroll(m, 40, false, 0), Cursor: -1}, th)[0]); strings.Contains(end, "›") {
+		t.Errorf("header at the end still continues: %q", end)
+	}
+}
+
+func TestSplitWidthMovesTheDivider(t *testing.T) {
+	m := longModel()
+	for _, leftW := range []int{0, 12, 20, 40, 1000} {
+		lay := LayoutWith(m, 61, false, leftW)
+		if lay.LeftW+1+lay.RightW != 61 {
+			t.Errorf("leftW=%d: columns %d+1+%d != 61", leftW, lay.LeftW, lay.RightW)
+		}
+		rows := Render(m, Params{Width: 61, Height: 4, LeftW: leftW, Cursor: -1}, th)
+		for _, r := range rows {
+			if ansi.StringWidth(r) != 61 {
+				t.Errorf("leftW=%d row is %d wide", leftW, ansi.StringWidth(r))
+			}
+		}
+		if hit, ok := Locate(m, Params{Width: 61, Height: 4, LeftW: leftW}, lay.LeftW-1, 1); leftW != 1000 && (!ok || hit.Side != selection.Old) {
+			t.Errorf("leftW=%d: x in the old column located %+v", leftW, hit)
+		}
+		if hit, _ := Locate(m, Params{Width: 61, Height: 4, LeftW: leftW}, lay.LeftW+1, 1); lay.RightW > 1 && hit.Side != selection.New {
+			t.Errorf("leftW=%d: x in the new column located %+v", leftW, hit)
+		}
+	}
+	if def := LayoutWith(m, 61, false, 0); def != LayoutFor(m, 61, false) || def.LeftW != 30 {
+		t.Errorf("default layout = %+v", def)
+	}
+}
+
+func TestSelectionTextIsNeverTheScrolledSlice(t *testing.T) {
+	m := longModel()
+	sel := Extract(m, false, 1, 2, selection.Old)
+	if !strings.Contains(sel.Text, strings.Repeat("o", 60)) || !strings.Contains(sel.Text, "0123456789abcdefghijklmnopqrstuvwxyz") {
+		t.Errorf("selection text = %q", sel.Text)
+	}
+}
+
+func TestClipEdgeCases(t *testing.T) {
+	for _, c := range []struct {
+		s      string
+		off, w int
+		want   string
+	}{
+		{"abc", 0, 5, "abc"},
+		{"abcdefgh", 0, 5, "abcd›"},
+		{"abcdefgh", 2, 5, "‹def›"},
+		{"abcdefgh", 3, 5, "‹efgh"},
+		{"abcdefgh", 4, 5, "‹fgh"},
+		{"abc", 0, 0, ""},
+		{"abc", 5, 0, ""},
+		{"abcdefgh", 100, 4, "‹"},
+	} {
+		if got := clip(c.s, c.off, c.w); got != c.want {
+			t.Errorf("clip(%q, %d, %d) = %q, want %q", c.s, c.off, c.w, got, c.want)
+		}
+	}
+}
+
+func TestWideRuneAtTheLeftEdge(t *testing.T) {
+	m := diffmodel.New(engine.FileDiff{Path: "f.go", Hunks: []engine.Hunk{{
+		OldStart: 1, NewStart: 1,
+		Rows: []engine.Row{{Kind: engine.Context, OldLine: 1, NewLine: 1, Text: "日本語のテキストです。長い行"}},
+	}}})
+	for off := 0; off < 20; off++ {
+		for _, unified := range []bool{false, true} {
+			for _, r := range Render(m, Params{Unified: unified, Width: 30, Height: 3, HScroll: off, Cursor: -1}, th) {
+				if ansi.StringWidth(r) != 30 {
+					t.Fatalf("off=%d unified=%v: row is %d wide: %q", off, unified, ansi.StringWidth(r), plain(r))
+				}
+			}
+		}
+	}
+}
+
+func BenchmarkRenderScrolled(b *testing.B) {
+	var rows []engine.Row
+	for i := 1; i <= 50000; i++ {
+		rows = append(rows, engine.Row{Kind: engine.Context, OldLine: i, NewLine: i, Text: strings.Repeat("context line of ordinary code ", 8)})
+	}
+	m := diffmodel.New(engine.FileDiff{Path: "big.go", Hunks: []engine.Hunk{{OldStart: 1, NewStart: 1, Rows: rows}}})
+	p := Params{Width: 160, Height: 50, Scroll: 20000, Cursor: 20010, HScroll: 120}
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		Render(m, p, th)
 	}
 }

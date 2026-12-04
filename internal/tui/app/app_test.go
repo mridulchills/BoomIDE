@@ -518,11 +518,11 @@ func TestKeyboardSelection(t *testing.T) {
 	if s.StartLine != 1 || s.EndLine != 3 || s.Side != selection.New || s.Path != "a.go" {
 		t.Fatalf("selection = %+v", s)
 	}
-	h.send(keyMsg("h")) // switch to the old column
+	h.send(keyMsg(",")) // switch to the old column
 	if s := h.m.Selection(); s.Side != selection.Old || s.EndLine != 2 {
 		t.Fatalf("old selection = %+v", s)
 	}
-	h.send(keyMsg("l"))
+	h.send(keyMsg("."))
 	if h.m.Selection().Side != selection.New {
 		t.Fatal("l should return to the new column")
 	}
@@ -547,7 +547,7 @@ func TestKeyboardSelection(t *testing.T) {
 	h.send(keyMsg("j"))
 	h.send(keyMsg("j")) // del row
 	h.key("V")
-	h.send(keyMsg("h"))
+	h.send(keyMsg(","))
 	if s := h.m.Selection(); s.Side != selection.Old || s.StartLine != 2 {
 		t.Fatalf("unified selection = %+v", s)
 	}

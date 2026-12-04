@@ -272,3 +272,25 @@ func BenchmarkNewWithNotes(b *testing.B) {
 		_ = New(f)
 	}
 }
+
+func TestMeasureWidths(t *testing.T) {
+	m := New(engine.FileDiff{Path: "f.go", Hunks: []engine.Hunk{{
+		OldStart: 1, NewStart: 1, Section: "func " + strings.Repeat("s", 30),
+		Rows: []engine.Row{
+			{Kind: engine.Context, OldLine: 1, NewLine: 1, Text: "short"},
+			{Kind: engine.Del, OldLine: 2, Text: strings.Repeat("d", 25)},
+			{Kind: engine.Add, NewLine: 2, Text: "日本語" + strings.Repeat("a", 40)},
+			{Kind: engine.Context, OldLine: 3, NewLine: 3, Text: "\ttab"},
+		},
+	}}})
+	if m.MaxText != 6+40 {
+		t.Errorf("MaxText = %d (wide runes count two cells)", m.MaxText)
+	}
+	if m.MaxWide < 30+len("@@ -1,2 +1,2 @@ func ") {
+		t.Errorf("MaxWide = %d should include the header", m.MaxWide)
+	}
+	empty := New(engine.FileDiff{Path: "e"})
+	if empty.MaxText != 0 || empty.MaxWide != 0 {
+		t.Errorf("empty diff widths %d, %d", empty.MaxText, empty.MaxWide)
+	}
+}

@@ -26,6 +26,11 @@ type Params struct {
 	Width   int
 	Height  int
 	Scroll  int // index of the first visible row
+	// LeftW is the old column's width in the side-by-side view; 0 splits the
+	// pane in half. HScroll is how many cells the text is scrolled sideways:
+	// both columns share it, so matching lines stay aligned.
+	LeftW   int
+	HScroll int
 	Cursor  int // highlighted row, or -1
 	// Selected rows lo..hi (inclusive) on Side; Sel is false when none.
 	Sel     bool
@@ -42,20 +47,41 @@ type Layout struct {
 	RightW  int // side-by-side: width of the right column
 }
 
-// LayoutFor computes the geometry for a model at a pane width.
+// LayoutFor computes the geometry for a model at a pane width, with the two
+// side-by-side columns of equal width.
 func LayoutFor(m *diffmodel.Model, width int, unified bool) Layout {
+	return LayoutWith(m, width, unified, 0)
+}
+
+// LayoutWith is LayoutFor with the old column leftW cells wide; 0 means half.
+func LayoutWith(m *diffmodel.Model, width int, unified bool, leftW int) Layout {
 	g := len(strconv.Itoa(max(m.MaxLine, 1))) + 1
 	l := Layout{Unified: unified, Gutter: g}
 	if !unified {
-		l.LeftW = (width - 1) / 2
-		l.RightW = width - 1 - l.LeftW
+		if leftW <= 0 {
+			leftW = (width - 1) / 2
+		}
+		l.LeftW = min(max(leftW, 0), max(width-1, 0))
+		l.RightW = max(width-1-l.LeftW, 0)
 	}
 	return l
 }
 
+// MaxScroll is the furthest a pane of the given width can scroll sideways: far
+// enough to read the end of the longest line in the narrower column, and of
+// the longest hunk header or note.
+func MaxScroll(m *diffmodel.Model, width int, unified bool, leftW int) int {
+	lay := LayoutWith(m, width, unified, leftW)
+	textW := width - 2*lay.Gutter - 2
+	if !unified {
+		textW = min(lay.LeftW, lay.RightW) - lay.Gutter - 2
+	}
+	return max(m.MaxText-max(textW, 1), m.MaxWide-width, 0)
+}
+
 // Render returns Params.Height rows, each exactly Params.Width cells wide.
 func Render(m *diffmodel.Model, p Params, th theme.Theme) []string {
-	lay := LayoutFor(m, p.Width, p.Unified)
+	lay := LayoutWith(m, p.Width, p.Unified, p.LeftW)
 	out := make([]string, 0, p.Height)
 	n := m.Rows(p.Unified)
 	for y := 0; y < p.Height; y++ {
@@ -68,9 +94,9 @@ func Render(m *diffmodel.Model, p Params, th theme.Theme) []string {
 		cursor := i == p.Cursor
 		var row string
 		if p.Unified {
-			row = unifiedRow(m.Uni[i], lay, p.Width, cursor, selected, th)
+			row = unifiedRow(m.Uni[i], lay, p.Width, p.HScroll, cursor, selected, th)
 		} else {
-			row = sideRow(m.Side[i], lay, p.Width, cursor, selected, p.SelSide, th)
+			row = sideRow(m.Side[i], lay, p.Width, p.HScroll, cursor, selected, p.SelSide, th)
 		}
 		// Panes too narrow for their own gutters must still not overflow.
 		out = append(out, ansi.Truncate(row, p.Width, ""))
@@ -84,8 +110,8 @@ func blank(w int, th theme.Theme) string {
 
 // headerRow draws a hunk header; with the cursor on it (where tab, n/N and g
 // land) it switches to the bold Mauve cursor accent on the cursor background.
-func headerRow(text string, width int, cursor bool, th theme.Theme) string {
-	t := ansi.Truncate(" "+text, width, "…")
+func headerRow(text string, width, off int, cursor bool, th theme.Theme) string {
+	t := clip(" "+text, off, width)
 	pad := width - ansi.StringWidth(t)
 	fg, bg := th.Blue, th.HunkBg
 	if cursor {
@@ -96,7 +122,7 @@ func headerRow(text string, width int, cursor bool, th theme.Theme) string {
 
 // noteRow draws a row of note text across the whole pane: yellow for a posted
 // review comment, teal for a draft, on a dark wash so it reads apart from code.
-func noteRow(text string, kind engine.NoteKind, width int, cursor bool, th theme.Theme) string {
+func noteRow(text string, kind engine.NoteKind, width, off int, cursor bool, th theme.Theme) string {
 	fg := th.Yellow
 	if kind == engine.NoteDraft {
 		fg = th.Teal
@@ -105,7 +131,7 @@ func noteRow(text string, kind engine.NoteKind, width int, cursor bool, th theme
 	if cursor {
 		bg = th.CursorBg
 	}
-	t := ansi.Truncate(" "+text, width, "…")
+	t := clip(" "+text, off, width)
 	return theme.Paint(t+strings.Repeat(" ", max(width-ansi.StringWidth(t), 0)), fg, bg, false)
 }
 
@@ -120,7 +146,7 @@ func kindColors(k engine.RowKind, th theme.Theme) (bg, emph, sign color.Color, m
 }
 
 // cell draws one side: gutter, sign and text, exactly width cells.
-func cell(c diffmodel.Cell, gutter, width int, cursor, selected bool, th theme.Theme) string {
+func cell(c diffmodel.Cell, gutter, width, off int, cursor, selected bool, th theme.Theme) string {
 	if !c.Present {
 		return theme.Paint(strings.Repeat(" ", width), nil, th.Mantle, false)
 	}
@@ -135,7 +161,7 @@ func cell(c diffmodel.Cell, gutter, width int, cursor, selected bool, th theme.T
 		numFg = th.Mauve
 	}
 	head := theme.Paint(num, numFg, bg, cursor) + theme.Paint(mark+" ", sign, textBg, true)
-	return head + text(c.Text, c.Emph, width-gutter-2, textBg, emph, th)
+	return head + text(c.Text, c.Emph, width-gutter-2, off, textBg, emph, th)
 }
 
 func lineNo(n, gutter int) string {
@@ -146,25 +172,25 @@ func lineNo(n, gutter int) string {
 	return strings.Repeat(" ", max(gutter-1-len(s), 0)) + s + " "
 }
 
-func sideRow(r diffmodel.SideRow, lay Layout, width int, cursor, selected bool, side selection.Side, th theme.Theme) string {
+func sideRow(r diffmodel.SideRow, lay Layout, width, off int, cursor, selected bool, side selection.Side, th theme.Theme) string {
 	if r.Header != "" {
-		return headerRow(r.Header, width, cursor, th)
+		return headerRow(r.Header, width, off, cursor, th)
 	}
 	if r.Note != "" {
-		return noteRow(r.Note, r.NoteKind, width, cursor, th)
+		return noteRow(r.Note, r.NoteKind, width, off, cursor, th)
 	}
-	left := cell(r.Left, lay.Gutter, lay.LeftW, cursor && side == selection.Old, selected && side == selection.Old, th)
-	right := cell(r.Right, lay.Gutter, lay.RightW, cursor && side == selection.New, selected && side == selection.New, th)
+	left := cell(r.Left, lay.Gutter, lay.LeftW, off, cursor && side == selection.Old, selected && side == selection.Old, th)
+	right := cell(r.Right, lay.Gutter, lay.RightW, off, cursor && side == selection.New, selected && side == selection.New, th)
 	div := theme.Paint("│", th.Surface1, th.Base, false)
 	return left + div + right
 }
 
-func unifiedRow(r diffmodel.UnifiedRow, lay Layout, width int, cursor, selected bool, th theme.Theme) string {
+func unifiedRow(r diffmodel.UnifiedRow, lay Layout, width, off int, cursor, selected bool, th theme.Theme) string {
 	if r.Header != "" {
-		return headerRow(r.Header, width, cursor, th)
+		return headerRow(r.Header, width, off, cursor, th)
 	}
 	if r.Note != "" {
-		return noteRow(r.Note, r.NoteKind, width, cursor, th)
+		return noteRow(r.Note, r.NoteKind, width, off, cursor, th)
 	}
 	bg, emph, sign, mark := kindColors(r.Kind, th)
 	textBg := bg
@@ -177,24 +203,59 @@ func unifiedRow(r diffmodel.UnifiedRow, lay Layout, width int, cursor, selected 
 	}
 	nums := lineNo(r.OldLine, lay.Gutter) + lineNo(r.NewLine, lay.Gutter)
 	head := theme.Paint(nums, numFg, bg, cursor) + theme.Paint(mark+" ", sign, textBg, true)
-	return head + text(r.Text, r.Emph, width-2*lay.Gutter-2, textBg, emph, th)
+	return head + text(r.Text, r.Emph, width-2*lay.Gutter-2, off, textBg, emph, th)
 }
 
-// text draws s into exactly width cells: truncated with an ellipsis if too
-// long, padded with the background if short, with emphasized spans brighter.
-func text(s string, emph []diffmodel.Span, width int, bg, emphBg color.Color, th theme.Theme) string {
+// clip returns the part of plain text s that shows at width cells when
+// scrolled off cells: "‹" leads it when text is hidden on the left and "›"
+// ends it when text is hidden on the right.
+func clip(s string, off, width int) string {
+	total := ansi.StringWidth(s)
+	if off <= 0 && total <= width {
+		return s
+	}
 	if width <= 0 {
 		return ""
 	}
-	limit, ellipsis := width, false
-	if ansi.StringWidth(s) > width {
-		limit, ellipsis = width-1, true
+	lead, start := "", max(off, 0)
+	if off > 0 {
+		lead, start, width = "‹", off+1, width-1
+	}
+	more := total > start+width
+	if more {
+		width--
+	}
+	body := ""
+	if width > 0 {
+		body = ansi.Cut(s, start, start+width)
+	}
+	if more && width >= 0 {
+		body += "›"
+	}
+	return lead + body
+}
+
+// text draws s into exactly width cells, scrolled off cells sideways: padded
+// with the background if short, with emphasized spans brighter. A dim "‹"
+// marks text hidden on the left and "›" text hidden on the right.
+func text(s string, emph []diffmodel.Span, width, off int, bg, emphBg color.Color, th theme.Theme) string {
+	if width <= 0 {
+		return ""
 	}
 	var sb strings.Builder
-	used := 0
-	runStart, runEmph := 0, false
+	used, start := 0, max(off, 0)
+	if off > 0 {
+		sb.WriteString(theme.Paint("‹", th.Overlay, bg, false))
+		used, start = 1, off+1
+	}
+	more := ansi.StringWidth(s) > start+width-used
+	limit := width
+	if more {
+		limit--
+	}
+	runStart, runEmph := -1, false
 	flush := func(end int) {
-		if end > runStart {
+		if runStart >= 0 && end > runStart {
 			b := bg
 			if runEmph {
 				b = emphBg
@@ -202,16 +263,25 @@ func text(s string, emph []diffmodel.Span, width int, bg, emphBg color.Color, th
 			sb.WriteString(theme.Paint(s[runStart:end], th.Text, b, false))
 		}
 	}
-	end := len(s)
+	end, col := len(s), 0
 	for i, r := range s {
 		w := ansi.StringWidth(string(r))
+		if col < start {
+			col += w
+			if col > start { // a wide rune straddles the left edge
+				gap := min(col-start, limit-used)
+				sb.WriteString(theme.Paint(strings.Repeat(" ", gap), nil, bg, false))
+				used += gap
+			}
+			continue
+		}
 		if used+w > limit {
 			end = i
 			break
 		}
 		e := inSpan(emph, i)
-		if i == 0 {
-			runEmph = e
+		if runStart < 0 {
+			runStart, runEmph = i, e
 		} else if e != runEmph {
 			flush(i)
 			runStart, runEmph = i, e
@@ -219,8 +289,8 @@ func text(s string, emph []diffmodel.Span, width int, bg, emphBg color.Color, th
 		used += w
 	}
 	flush(end)
-	if ellipsis {
-		sb.WriteString(theme.Paint("…", th.Overlay, bg, false))
+	if more && used < width {
+		sb.WriteString(theme.Paint("›", th.Overlay, bg, false))
 		used++
 	}
 	if used < width {
@@ -259,7 +329,7 @@ func Locate(m *diffmodel.Model, p Params, x, y int) (Hit, bool) {
 		}
 		return Hit{i, side}, true
 	}
-	lay := LayoutFor(m, p.Width, false)
+	lay := LayoutWith(m, p.Width, false, p.LeftW)
 	side := selection.New
 	if x < lay.LeftW {
 		side = selection.Old

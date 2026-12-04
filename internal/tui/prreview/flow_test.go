@@ -225,7 +225,7 @@ func TestCommentOnOldSideAndEscape(t *testing.T) {
 		{Kind: engine.Del, OldLine: 1, Text: "old"}, {Kind: engine.Add, NewLine: 1, Text: "new"}}}}})
 	h := newHarness(t, w)
 	h.openPR()
-	h.key("tab", "j", "h", "V", "c")
+	h.key("tab", "j", ",", "V", "c")
 	h.wantScreen("Comment on a.go:1", "old side")
 	h.typeText("no")
 	h.key("esc")

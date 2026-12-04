@@ -31,6 +31,16 @@ const (
 	SelectToggle Action = "select.toggle"
 	DiffBack     Action = "diff.back"
 
+	// Layout and sideways scrolling.
+	ScrollLeft   Action = "hscroll.left"
+	ScrollRight  Action = "hscroll.right"
+	ScrollReset  Action = "hscroll.reset"
+	ListNarrow   Action = "layout.list-narrower"
+	ListWiden    Action = "layout.list-wider"
+	ListToggle   Action = "layout.list-toggle"
+	SplitOldNarr Action = "layout.old-narrower"
+	SplitOldWide Action = "layout.old-wider"
+
 	OverlayClose Action = "overlay.close"
 	OverlayDown  Action = "overlay.down"
 	OverlayUp    Action = "overlay.up"
@@ -46,12 +56,20 @@ func Default() *Map {
 		{[]string{"v"}, ViewToggle, Global, "toggle side-by-side / unified"},
 		{[]string{"]"}, FileNext, Global, "next changed file"},
 		{[]string{"["}, FilePrev, Global, "previous changed file"},
+		{[]string{"<"}, ListNarrow, Global, "narrower file list"},
+		{[]string{">"}, ListWiden, Global, "wider file list"},
+		{[]string{"ctrl+b"}, ListToggle, Global, "hide / show the file list"},
+		{[]string{"-"}, SplitOldNarr, Global, "narrower old column (side by side)"},
+		{[]string{"=", "+"}, SplitOldWide, Global, "wider old column (side by side)"},
 
 		{[]string{"j", "down"}, ListDown, Files, "next file"},
 		{[]string{"k", "up"}, ListUp, Files, "previous file"},
 		{[]string{"g", "home"}, ListFirst, Files, "first file"},
 		{[]string{"G", "end"}, ListLast, Files, "last file"},
-		{[]string{"enter", "l", "right"}, ListOpen, Files, "focus the diff"},
+		{[]string{"enter"}, ListOpen, Files, "focus the diff"},
+		{[]string{"h", "left"}, ScrollLeft, Files, "scroll the file names left"},
+		{[]string{"l", "right"}, ScrollRight, Files, "scroll the file names right"},
+		{[]string{"0"}, ScrollReset, Files, "scroll back to the start of the names"},
 
 		{[]string{"j", "down"}, DiffDown, Diff, "cursor down"},
 		{[]string{"k", "up"}, DiffUp, Diff, "cursor up"},
@@ -63,8 +81,11 @@ func Default() *Map {
 		{[]string{"G", "end"}, DiffBottom, Diff, "bottom of diff"},
 		{[]string{"n"}, HunkNext, Diff, "next hunk"},
 		{[]string{"N"}, HunkPrev, Diff, "previous hunk"},
-		{[]string{"h", "left"}, SideOld, Diff, "cursor to old (left) column"},
-		{[]string{"l", "right"}, SideNew, Diff, "cursor to new (right) column"},
+		{[]string{"h", "left"}, ScrollLeft, Diff, "scroll the diff left"},
+		{[]string{"l", "right"}, ScrollRight, Diff, "scroll the diff right"},
+		{[]string{"0"}, ScrollReset, Diff, "scroll back to the first column"},
+		{[]string{",", "shift+left"}, SideOld, Diff, "cursor to old (left) column"},
+		{[]string{".", "shift+right"}, SideNew, Diff, "cursor to new (right) column"},
 		{[]string{"V"}, SelectToggle, Diff, "start / end line selection"},
 		{[]string{"esc"}, DiffBack, Diff, "clear selection, then back to files"},
 
