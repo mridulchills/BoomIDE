@@ -8,15 +8,17 @@ import (
 )
 
 // This file holds the two read-only endpoints `px0 tui` needs that the browser
-// UI's API does not already offer. Everything else the terminal UI does (stage,
-// commit, push, pull, unpushed commits, per-commit files and diffs) goes
-// through the existing endpoints.
+// UI's API does not already offer; tui_commit.go holds its two commit
+// endpoints. Everything else the terminal UI does (stage, push, pull, unpushed
+// commits, per-commit files and diffs) goes through the existing endpoints.
 
 // registerTUIRoutes mounts the terminal UI's additive endpoints.
 func (s *Server) registerTUIRoutes() {
 	s.mux.HandleFunc(s.routePath("/api/tui/pr/list"), s.handleTUIPRList)
 	s.mux.HandleFunc(s.routePath("/api/tui/diff"), s.handleTUIDiff)
 	s.mux.HandleFunc(s.routePath("/api/tui/branch"), s.handleTUIBranch)
+	s.mux.HandleFunc(s.routePath("/api/tui/commit"), s.handleTUICommit)
+	s.mux.HandleFunc(s.routePath("/api/tui/commit-message"), s.handleTUICommitMessage)
 }
 
 // handleTUIDiff returns one file's diff for a single side of the index, which

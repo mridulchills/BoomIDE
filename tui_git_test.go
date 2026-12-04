@@ -160,6 +160,42 @@ func TestTUIStageAndUnstageFilesAndCommit(t *testing.T) {
 	}
 }
 
+func TestTUICommitRefusesAnEmptyIndex(t *testing.T) {
+	isolateSettings(t)
+	e := newGitEnv(t)
+	e.file("a.txt", "one\n")
+	e.git("add", "-A")
+	e.git("commit", "-q", "-m", "init")
+	e.file("a.txt", "two\n")
+	e.file("new.txt", "untracked\n")
+	script := writeHarness(t, "echo 'feat: everything'\n")
+	m, err := newAgentManager(e.dir, "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Select(script + " {prompt}"); err != nil {
+		t.Fatal(err)
+	}
+	c := e.client()
+	cx := ctx(t)
+
+	if _, err := c.SuggestMessage(cx); err == nil || err.Error() != errTUINothingStaged {
+		t.Errorf("suggest with an empty index = %v", err)
+	}
+	if err := c.Commit(cx, "feat: everything"); err == nil || err.Error() != errTUINothingStaged {
+		t.Errorf("commit with an empty index = %v", err)
+	}
+	if got := e.git("diff", "--cached", "--name-only"); strings.TrimSpace(got) != "" {
+		t.Errorf("staged = %q, want nothing", got)
+	}
+	if got := e.git("rev-list", "--count", "HEAD"); strings.TrimSpace(got) != "1" {
+		t.Errorf("commits = %q, want 1", got)
+	}
+	if got := e.git("status", "--porcelain"); !strings.Contains(got, " M a.txt") || !strings.Contains(got, "?? new.txt") {
+		t.Errorf("status = %q", got)
+	}
+}
+
 // pickRows selects the rows of hunk 0 of fd whose text is in want.
 func pickRows(fd engine.FileDiff, want ...string) map[int]bool {
 	picked := map[int]bool{}
