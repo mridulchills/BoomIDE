@@ -21,7 +21,8 @@ const maxRaw = 4 << 20
 var reconnectDelay = 500 * time.Millisecond
 
 // HTTP is the production Client: it talks to a px0 engine over its JSON API
-// (/api/meta, /api/git/refresh, /api/diff, /api/raw, /api/git/stream).
+// (/api/meta, /api/git/refresh, /api/tui/diff, /api/diff, /api/raw,
+// /api/git/stream).
 type HTTP struct {
 	base string
 	hc   *http.Client
