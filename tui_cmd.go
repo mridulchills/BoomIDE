@@ -38,7 +38,7 @@ func runTUI(args []string) {
 	}
 	cfg := app.Config{
 		Engine: engine.NewHTTP(baseURL, nil),
-		Sink:   herdr.NewSink(herdr.NewCLI(herdr.ExecRunner(herdrBin(os.Getenv))), origin),
+		Sink:   herdr.NewSink(herdr.NewCLI(herdr.ExecRunner(herdrBin(os.Getenv)), herdr.UnixSocket(os.Getenv("HERDR_SOCKET_PATH"))), origin),
 	}
 	handoff.Install(&cfg)
 	runErr := tui.Run(tui.Options{App: cfg})

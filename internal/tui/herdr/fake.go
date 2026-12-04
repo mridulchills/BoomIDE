@@ -11,10 +11,9 @@ import (
 type Fake struct {
 	PaneList []Pane
 	Procs    map[string][]Process // by pane id
-	Next     map[string][]string  // the panes next to each pane; when set, Focus fails between panes that are not neighbors, as herdr does
 	Err      map[string]error     // by method name: "Panes", "Processes", "Split", "Run", "SendText", "Focus", "Notify"
 	Calls    []string             // one line per call, "Method arg arg"
-	Focused  string               // the pane last passed as Focus's second argument
+	Focused  string               // the pane last passed to Focus
 	Texts    map[string][]string  // what SendText typed, by pane id
 	next     int
 }
@@ -78,16 +77,17 @@ func (f *Fake) SendText(pane, text string) error {
 	return nil
 }
 
-// Focus implements Client.
-func (f *Fake) Focus(from, to string) error {
-	f.record("Focus %s %s", from, to)
+// Focus implements Client. Like herdr, it focuses any pane in the session, next
+// to the focused one or not, and fails for a pane that does not exist.
+func (f *Fake) Focus(pane string) error {
+	f.record("Focus %s", pane)
 	if err := f.fail("Focus"); err != nil {
 		return err
 	}
-	if f.Next != nil && !slices.Contains(f.Next[from], to) {
-		return notNextTo(from, to)
+	if !slices.ContainsFunc(f.PaneList, func(p Pane) bool { return p.ID == pane }) {
+		return &Error{Code: CodePaneNotFound, Message: "pane " + pane + " not found"}
 	}
-	f.Focused = to
+	f.Focused = pane
 	return nil
 }
 

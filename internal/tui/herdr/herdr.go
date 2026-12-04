@@ -4,7 +4,8 @@
 //
 // Everything herdr-specific sits behind the small Client interface. The logic
 // (Toggle, Sink, FormatMessage) is tested against Fake; CLI is the one
-// implementation that runs the herdr command, and its commands are listed in
+// implementation that talks to herdr (its command line, and its API socket to
+// focus a pane), and the calls it makes are listed in
 // docs/internals/terminal-ui.md.
 package herdr
 
@@ -35,16 +36,10 @@ type Client interface {
 	Run(pane, command string) error
 	// SendText types text into a pane without pressing Enter.
 	SendText(pane, text string) error
-	// Focus moves focus from the pane from to the pane to. herdr moves focus
-	// only by direction, so it fails when to is not next to from.
-	Focus(from, to string) error
+	// Focus moves focus to a pane, wherever it is in the tab.
+	Focus(pane string) error
 	// Notify shows a herdr notification.
 	Notify(title, body string) error
-}
-
-// notNextTo is the error Focus returns when to is not next to from.
-func notNextTo(from, to string) error {
-	return fmt.Errorf("pane %s is not next to pane %s: herdr moves focus only between neighboring panes", to, from)
 }
 
 // Error is an error reported by herdr itself.

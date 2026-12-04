@@ -53,15 +53,15 @@ func TestHerdrToggleFlagsAndFallbacks(t *testing.T) {
 // A key command's output is not shown, so a failed toggle reaches the user as a
 // herdr notification.
 func TestHerdrToggleFailureShowsNotification(t *testing.T) {
-	// The tab is [w1:p3 | w1:p1 | w1:p2], with px0 in w1:p2 opened from w1:p1.
+	// px0 is in w1:p2, opened from w1:p1; focusing it fails.
 	f := &herdr.Fake{
+		Err:      map[string]error{"Focus": errors.New("herdr: pane w1:p2 not found (pane_not_found)")},
 		PaneList: []herdr.Pane{{ID: "w1:p1", TabID: "w1:t1"}, {ID: "w1:p2", TabID: "w1:t1"}, {ID: "w1:p3", TabID: "w1:t1"}},
 		Procs:    map[string][]herdr.Process{"w1:p2": {{Argv: []string{"px0", "tui", herdr.OriginFlag, "w1:p1"}}}},
-		Next:     map[string][]string{"w1:p3": {"w1:p1"}, "w1:p1": {"w1:p3", "w1:p2"}, "w1:p2": {"w1:p1"}},
 	}
 	var out bytes.Buffer
 	err := herdrCommand([]string{"toggle"}, env(map[string]string{"HERDR_ACTIVE_PANE_ID": "w1:p3"}), f, "px0", &out)
-	if err == nil || !strings.Contains(err.Error(), "not next to") {
+	if err == nil || !strings.Contains(err.Error(), "pane_not_found") {
 		t.Fatalf("err = %v", err)
 	}
 	if got, want := f.Calls[len(f.Calls)-1], "Notify px0 "+err.Error(); got != want {
@@ -69,9 +69,9 @@ func TestHerdrToggleFailureShowsNotification(t *testing.T) {
 	}
 
 	// When herdr cannot show the notification either, both errors are returned.
-	f.Err = map[string]error{"Notify": errors.New("no socket")}
+	f.Err["Notify"] = errors.New("no socket")
 	err = herdrCommand([]string{"toggle"}, env(map[string]string{"HERDR_ACTIVE_PANE_ID": "w1:p3"}), f, "px0", &out)
-	if err == nil || !strings.Contains(err.Error(), "not next to") || !strings.Contains(err.Error(), "no socket") {
+	if err == nil || !strings.Contains(err.Error(), "pane_not_found") || !strings.Contains(err.Error(), "no socket") {
 		t.Errorf("err = %v", err)
 	}
 }

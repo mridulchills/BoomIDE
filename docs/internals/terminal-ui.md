@@ -130,31 +130,31 @@ no notification. The toggle writes the error to stderr and exits with status 1
 with either setting.
 
 herdr gives a shell key command `HERDR_ACTIVE_PANE_ID`, `HERDR_ACTIVE_TAB_ID`,
-`HERDR_ACTIVE_PANE_CWD` and `HERDR_BIN_PATH`; the toggle reads them (and
-`HERDR_PANE_ID` when run by hand; `--pane` and `--cwd` override). It keeps no
-state: it finds px0 by looking for `px0 tui --herdr-origin <pane>` among the
-foreground processes of the active tab's panes.
+`HERDR_ACTIVE_PANE_CWD`, `HERDR_BIN_PATH` and `HERDR_SOCKET_PATH`; the toggle
+reads them (and `HERDR_PANE_ID` when run by hand; `--pane` and `--cwd`
+override). It keeps no state: it finds px0 by looking for
+`px0 tui --herdr-origin <pane>` among the foreground processes of the active
+tab's panes.
 
 | Situation | What the toggle does |
 | :--- | :--- |
 | The tab has no px0 pane | Splits the active pane to the right at 50% (focused, in the pane's working directory) and starts `px0 tui --herdr-origin <active pane>` there. |
-| The tab has a px0 pane, focus is in a pane next to it | Focuses the px0 pane. |
-| Focus is in the px0 pane | Focuses the pane px0 was opened from (the origin), if that pane is still next to px0. |
+| The tab has a px0 pane, focus is in another pane | Focuses the px0 pane. |
+| Focus is in the px0 pane | Focuses the pane px0 was opened from (the origin), if that pane still exists. |
 
-herdr moves focus only by direction, so Cmd+E switches focus only between
-panes that are neighbors. px0 opens next to its origin, so the toggle works
-until the layout changes: for example, Cmd+E in a third pane that is not next
-to px0, or after the origin pane is split so that another pane sits between
-them. Then the toggle fails and leaves focus where it is. A key command's
-output is not shown, so the toggle shows every failure as a herdr
-notification (visible only with the `[ui.toast]` setting above).
+The toggle focuses panes by pane id, so Cmd+E reaches px0 from any pane in the
+tab, and returns to the origin even after the origin pane was split or the
+layout changed. If the origin pane is gone, the toggle fails and leaves focus
+where it is. A key command's output is not shown, so the toggle shows every
+failure as a herdr notification (visible only with the `[ui.toast]` setting
+above).
 
 When px0 exits (`q`) its shell exits and herdr closes the pane; herdr moves
 focus back to a neighbor. If px0 fails, the pane stays until Enter so the error
 can be read.
 
-The herdr commands used (all through `herdr.CLI`, which takes a `Runner` so
-tests never start herdr):
+The herdr calls used (all through `herdr.CLI`, which takes a `Runner` and a
+`Socket` so tests never start herdr):
 
 | Purpose | Command |
 | :--- | :--- |
@@ -162,7 +162,7 @@ tests never start herdr):
 | Recognize px0 and read its origin | `herdr pane process-info --pane <id>` |
 | Open the split | `herdr pane split <active> --direction right --ratio 0.5 --focus [--cwd <dir>]` |
 | Start px0 | `herdr pane run <new> "exec sh -c '<px0> tui --herdr-origin <active>; ...'"` |
-| Move focus | `herdr pane neighbor --pane <from> --direction <dir>`, then `herdr pane focus --pane <from> --direction <dir>` |
+| Move focus | socket request `pane.focus` with `{"pane_id": "<id>"}`, sent to the socket named by `HERDR_SOCKET_PATH` (herdr 0.9 has no command-line way to focus a pane by id: `pane focus` moves by direction and `agent focus` takes only agents) |
 | Report a failed toggle | `herdr notification show px0 --body <error>` |
 | Send to the agent | `herdr pane process-info --pane <origin>` (is an agent in the foreground?), then `herdr pane send-text <origin> <text>` |
 
