@@ -158,8 +158,9 @@ func pad(s string, w int) string {
 	return s + strings.Repeat(" ", max(w-ansi.StringWidth(s), 0))
 }
 
-// lineBody paints spans into exactly width cells: tabs expanded, long lines
-// cut with an ellipsis, short ones padded with the background.
+// lineBody paints spans into exactly width cells: tabs expanded, other
+// control characters dropped, long lines cut with an ellipsis, short ones
+// padded with the background.
 func lineBody(spans []Span, width int, bg color.Color, th theme.Theme) string {
 	if width <= 0 {
 		return ""
@@ -173,6 +174,9 @@ func lineBody(spans []Span, width int, bg color.Color, th theme.Theme) string {
 		}
 		var run strings.Builder
 		for _, r := range s.Text {
+			if r != '\t' && (r < 0x20 || r == 0x7f) {
+				continue
+			}
 			w := 1
 			ch := string(r)
 			if r == '\t' {

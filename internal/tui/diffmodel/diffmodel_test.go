@@ -145,13 +145,14 @@ func TestHunks(t *testing.T) {
 
 func TestExpandTabs(t *testing.T) {
 	for in, want := range map[string]string{
-		"plain":       "plain",
-		"\tx":         "    x",
-		"ab\tc":       "ab  c",
-		"abcd\te":     "abcd    e",
-		"a\r":         "a",
-		"a\x1b[31mb":  "a[31mb",
-		"tab\there\n": "tab here",
+		"plain":           "plain",
+		"\tx":             "    x",
+		"ab\tc":           "ab  c",
+		"abcd\te":         "abcd    e",
+		"a\r":             "a",
+		"a\x1b[31mb":      "a[31mb",
+		"tab\there\n":     "tab here",
+		"a\x0eb\x7fc\x01": "abc",
 	} {
 		if got := ExpandTabs(in); got != want {
 			t.Errorf("ExpandTabs(%q) = %q, want %q", in, got, want)

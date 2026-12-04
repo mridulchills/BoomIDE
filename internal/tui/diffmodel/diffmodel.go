@@ -146,7 +146,7 @@ func hunkHeader(h engine.Hunk) string {
 // ExpandTabs replaces tabs with spaces to the next TabWidth stop and drops
 // carriage returns and other control characters that would corrupt a screen.
 func ExpandTabs(s string) string {
-	if !strings.ContainsAny(s, "\t\r\x00\x1b\x07\x08\x0b\x0c") {
+	if strings.IndexFunc(s, func(r rune) bool { return r < 0x20 || r == 0x7f }) < 0 {
 		return s
 	}
 	var b strings.Builder

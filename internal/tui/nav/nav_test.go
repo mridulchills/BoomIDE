@@ -3,6 +3,7 @@ package nav
 import (
 	"fmt"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -416,4 +417,56 @@ func TestSearchEnterWaitsForThePendingSearch(t *testing.T) {
 	h.must(" src/util/text.go")
 	h.press("esc")
 	h.must("1 match in 1 file")
+}
+
+func TestFinderEnterOpensTheTopOfTheAnswerAfterCursorKeys(t *testing.T) {
+	h := newHarness(t, projectFiles())
+	h.start(140, 40)
+	h.press("cmd+p")
+	h.waitFor("README.md")
+	h.files.FindDelay = 100 * time.Millisecond
+	h.send(keyMsg("m"))
+	// The rows on screen answer the empty query; moving over them must not
+	// pick a row of the answer for "m".
+	h.send(keyMsg("down"))
+	h.send(keyMsg("ctrl+n"))
+	h.send(keyMsg("enter"))
+	h.waitFor("Ln 1/")
+	if h.viewer.path != "README.md" {
+		t.Errorf("opened %q, want README.md, the top match for m", h.viewer.path)
+	}
+}
+
+func TestNavPanelsDrawNoControlCharacters(t *testing.T) {
+	name := "odd\x07name.go"
+	h := newHarness(t, map[string][]string{
+		"src/main.go": sourceFile(10),
+		name:          {"x\x1b[31mFAIL\x1b[0m\r tail"},
+	})
+	h.start(140, 40)
+	clean := func(where string) {
+		t.Helper()
+		raw := h.m.View().Content
+		for _, c := range []string{"\x07", "\r", "\x1b[31mFAIL"} {
+			if strings.Contains(raw, c) {
+				t.Errorf("%s: the frame holds %q from the workspace", where, c)
+			}
+		}
+	}
+	h.openViewer(name, 1)
+	h.waitFor("[31mFAIL[0m tail")
+	h.must(" oddname.go")
+	clean("viewer")
+
+	h.press("esc", "cmd+shift+f")
+	h.typeText("FAIL")
+	h.waitFor("1 match in 1 file")
+	h.must("▾ oddname.go")
+	h.must("[31mFAIL[0m tail")
+	clean("search")
+
+	h.press("esc", "cmd+p")
+	h.typeText("odd")
+	h.waitFor("oddname.go")
+	clean("finder")
 }

@@ -107,6 +107,25 @@ func TestRenderStatesAndTail(t *testing.T) {
 	}
 }
 
+func TestRenderDropsControlCharacters(t *testing.T) {
+	th := theme.Mocha()
+	rows := Render(Params{Width: 40, Height: 1, Total: 1, Cursor: -1, Line: func(int) (string, bool) {
+		return "x\x1b[31mFAIL\x1b[0m\r\x0edone\x7f\tend", true
+	}}, th)
+	r := rows[0]
+	for _, c := range []string{"\x1b[31mFAIL", "\r", "\x0e", "\x7f"} {
+		if strings.Contains(r, c) {
+			t.Errorf("row holds %q from the file: %q", c, r)
+		}
+	}
+	if got := ansi.Strip(r); !strings.Contains(got, "x[31mFAIL[0mdone    end") {
+		t.Errorf("row = %q", got)
+	}
+	if w := ansi.StringWidth(r); w != 40 {
+		t.Errorf("row width %d, want 40", w)
+	}
+}
+
 func TestRenderTruncatesLongAndWideLines(t *testing.T) {
 	th := theme.Mocha()
 	long := strings.Repeat("abcdefghij", 20)
