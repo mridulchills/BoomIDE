@@ -14,6 +14,8 @@ import (
 
 	"px0/internal/tui/app"
 	"px0/internal/tui/engine"
+	"px0/internal/tui/handoff"
+	"px0/internal/tui/selection"
 )
 
 // harness runs a real app.Model with navigation installed, the way Bubble Tea
@@ -28,10 +30,23 @@ type harness struct {
 	root  string
 	execd []*exec.Cmd     // commands handed to the "terminal"
 	found map[string]bool // binaries that exist
+	sent  []sent          // what reached the agent sink
 
 	finder *finder
 	search *search
 	viewer *viewer
+}
+
+// sent is one hand-off to the agent.
+type sent struct {
+	sel     selection.Selection
+	comment string
+}
+
+// Send implements selection.Sink.
+func (h *harness) Send(sel selection.Selection, comment string) error {
+	h.sent = append(h.sent, sent{sel, comment})
+	return nil
 }
 
 func sourceFile(n int) []string {
@@ -69,7 +84,8 @@ func newHarness(t testing.TB, files map[string][]string) *harness {
 	})
 	h := &harness{t: t, msgs: make(chan tea.Msg, 256), files: engine.NewNavFake(files), eng: eng, root: root,
 		found: map[string]bool{"nvim": true}}
-	cfg := app.Config{Engine: eng, PollInterval: -1}
+	cfg := app.Config{Engine: eng, PollInterval: -1, Sink: h}
+	handoff.Install(&cfg) // as px0 tui does
 	InstallWith(&cfg, h.files, Options{
 		LookPath: func(b string) (string, error) {
 			if h.found[b] {
@@ -82,7 +98,16 @@ func newHarness(t testing.TB, files map[string][]string) *harness {
 			return func() tea.Msg { return cb(nil) }
 		},
 	})
-	h.finder, h.search, h.viewer = cfg.Panels[0].(*finder), cfg.Panels[1].(*search), cfg.Panels[2].(*viewer)
+	for _, p := range cfg.Panels {
+		switch p := p.(type) {
+		case *finder:
+			h.finder = p
+		case *search:
+			h.search = p
+		case *viewer:
+			h.viewer = p
+		}
+	}
 	h.m = app.New(cfg)
 	t.Cleanup(h.m.Close)
 	return h

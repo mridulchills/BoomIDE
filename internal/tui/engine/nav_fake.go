@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"fmt"
+	"html"
 	"regexp"
 	"sort"
 	"strings"
@@ -11,7 +12,8 @@ import (
 )
 
 // NavFake is an in-memory Navigator for tests. Files maps a path to its lines
-// (plain text; File returns them unchanged, so a test can embed token markup).
+// (plain text; File returns them unchanged, so a test can embed token markup,
+// and their text without markup as Raw).
 type NavFake struct {
 	mu    sync.Mutex
 	Files map[string][]string
@@ -140,7 +142,11 @@ func (f *NavFake) File(_ context.Context, path string, start, count int) (FileCh
 	}
 	start = min(max(start, 0), len(lines))
 	end := min(start+count, len(lines))
-	return FileChunk{Path: path, Total: len(lines), Start: start, Lines: append([]string(nil), lines[start:end]...)}, nil
+	raw := make([]string, 0, end-start)
+	for _, l := range lines[start:end] {
+		raw = append(raw, html.UnescapeString(markup.ReplaceAllString(l, "")))
+	}
+	return FileChunk{Path: path, Total: len(lines), Start: start, Lines: append([]string(nil), lines[start:end]...), Raw: raw}, nil
 }
 
 var _ Navigator = (*NavFake)(nil)

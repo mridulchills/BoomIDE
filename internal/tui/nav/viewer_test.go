@@ -149,17 +149,37 @@ func TestViewerSelectionAcrossChunksHasEveryLine(t *testing.T) {
 	h.must("Ln 3500/3500")
 }
 
-func TestViewerSendsItsSelectionThroughHost(t *testing.T) {
+func TestViewerSendsItsSelectionToTheAgent(t *testing.T) {
 	h := newHarness(t, projectFiles())
 	h.start(140, 40)
-	h.openViewer("src/main.go", 1)
-	h.must("Ln 1/120")
-	h.press("V", "j")
-	if err := h.m.SendSelection(); err != nil {
-		t.Fatal(err)
+	h.openViewer("src/main.go", 2)
+	h.must("Ln 2/120")
+
+	// With nothing selected, a says how to select, in the viewer's footer.
+	h.press("a")
+	h.must("Select lines first")
+	h.must("esc back · V select")
+	if len(h.sent) != 0 {
+		t.Fatalf("sent without a selection: %+v", h.sent)
 	}
-	if h.viewer.Selection().Lines() != 2 {
-		t.Errorf("selection = %+v", h.viewer.Selection())
+
+	h.press("V", "j", "a")
+	h.must("src/main.go:2-3")
+	h.must("2 lines selected")
+	h.typeText("why")
+	h.press("enter")
+	want := selOf("src/main.go", 2, 3)
+	if len(h.sent) != 1 || h.sent[0].sel != want || h.sent[0].comment != "why" {
+		t.Fatalf("sent = %+v, want %+v with comment %q", h.sent, want, "why")
+	}
+	h.must("Sent src/main.go:2-3")
+
+	// o, view the current file, is the viewer's own business: it does not
+	// reopen the diff's file over the one on screen.
+	h.openViewer("README.md", 1)
+	h.press("o")
+	if h.viewer.path != "README.md" {
+		t.Errorf("o in the viewer opened %q", h.viewer.path)
 	}
 }
 

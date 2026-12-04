@@ -100,14 +100,19 @@ Each package has a small surface and tests plus a benchmark (`make verify`).
     Zero results and an invalid regular expression each get their own message.
     `enter` opens the viewer at the match's line.
   - *File viewer.* Full screen, line numbers, syntax colors from the engine's
-    tokenized lines. The file is fetched 1,000 lines at a time and only the
-    chunks near the viewport are kept, so a huge file costs what a screenful
-    costs. Wheel and keys scroll; `V` or a mouse drag selects lines. The
-    selection is a `selection.Selection`, and `Host.Selection` returns it while
-    the viewer is open. It covers only loaded lines next to the cursor, so its
-    line range always matches its text. `esc` clears the selection, then
-    returns to where you came from (the finder or search with its results
-    intact, or the diff).
+    tokenized lines. The file is fetched 1,000 lines at a time, with each
+    line's raw text beside its markup, and only the chunks near the viewport
+    are kept, so a huge file costs what a screenful costs. A line whose markup
+    does not say what the raw text says is drawn from the raw text without
+    colors (`codeview.Align`): the engine's highlighter breaks lines at a lone
+    carriage return, which pushes later markup down, while line numbers and
+    search count newlines only. Wheel and keys scroll; `V` or a mouse drag
+    selects lines. The selection is a `selection.Selection`, and
+    `Host.Selection` returns it while the viewer is open, so `a` sends it to
+    the agent as in a diff (the comment box replaces the viewer). It covers
+    only loaded lines next to the cursor, so its line range always matches its
+    text. `esc` clears the selection, then returns to where you came from (the
+    finder or search with its results intact, or the diff).
   - *Editor.* `e` suspends the UI and runs Neovim (`nvim`) on the
     current file at the current line (`+<line>`), through Bubble Tea's process
     exec. When the editor exits the UI resumes and re-reads the change list and
@@ -148,7 +153,8 @@ Later features add to the UI without editing core views:
   own small interface beside it (navigation: `engine.Navigator`).
 - **View-style panels.** A `Panel` may also implement optional interfaces from
   `app/navext.go`: `Fullscreen` (take the whole window instead of a box) and
-  `SelectionProvider` (supply the selection `Host.Selection` returns). The
+  `SelectionProvider` (supply the selection `Host.Selection` returns; the
+  viewer also runs other features' global actions, such as `a`). The
   `Host` also implements `Locator` (file and line the reviewer is on) and
   `Geometry` (where the open panel was drawn, to map mouse positions). The
   app handles `RefreshMsg` (re-read changes and diff after an external edit;

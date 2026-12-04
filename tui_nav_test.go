@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"px0/internal/tui/codeview"
 	"px0/internal/tui/engine"
 )
 
@@ -91,8 +92,9 @@ func TestTUINavigationOverHTTP(t *testing.T) {
 
 // TestTUISearchHitLineMatchesFileLine checks the contract the search panel
 // relies on when it opens a hit in the viewer: line N of /api/search is line N
-// of /api/file, even in a file with a lone carriage return (a progress log or
-// classic Mac line ending), and the file keeps every line.
+// of the file as the viewer draws it, even in a file with a lone carriage
+// return (a progress log or classic Mac line ending), and the file keeps
+// every line.
 func TestTUISearchHitLineMatchesFileLine(t *testing.T) {
 	root := tuiRepo(t)
 	if err := os.WriteFile(filepath.Join(root, "progress.go"), []byte("package main\n\n// progress 10%\rprogress 100%\nvar zebraNeedle = 1\n// tail\n"), 0o644); err != nil {
@@ -128,13 +130,17 @@ func TestTUISearchHitLineMatchesFileLine(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if chunk.Total != 6 || len(chunk.Lines) != chunk.Total {
-		t.Fatalf("file total = %d, lines = %d", chunk.Total, len(chunk.Lines))
+	lines := codeview.Align(chunk.Lines, chunk.Raw)
+	if chunk.Total != 6 || len(lines) != chunk.Total {
+		t.Fatalf("file total = %d, lines = %d", chunk.Total, len(lines))
 	}
-	if got := chunk.Lines[hit.Line-1]; !strings.Contains(got, "zebraNeedle") {
+	if got := codeview.Plain(lines[hit.Line-1]); !strings.Contains(got, "zebraNeedle") {
 		t.Errorf("file line %d = %q, want the search hit", hit.Line, got)
 	}
-	if got := chunk.Lines[4]; !strings.Contains(got, "tail") {
+	if got := codeview.Plain(lines[4]); got != "// tail" {
 		t.Errorf("last text line = %q, want it kept", got)
+	}
+	if !strings.Contains(lines[0], "<i class=") {
+		t.Errorf("a line before the carriage return lost its colors: %q", lines[0])
 	}
 }
