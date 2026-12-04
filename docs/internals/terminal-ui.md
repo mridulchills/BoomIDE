@@ -6,9 +6,10 @@ diff on the right. It is built for reading what a coding agent changed and
 moving around the code; it never edits files.
 
 The terminal UI is a client of the same engine the browser UI uses. It lives
-entirely under `internal/tui/` plus two small command files (`tui_cmd.go` and
-`herdr_cmd.go`) and short `tui` and `herdr` dispatches in `main.go`. Nothing
-under `web/` is touched, so syncing from upstream stays conflict-free.
+entirely under `internal/tui/` plus three small command files (`tui_cmd.go`,
+`herdr_cmd.go`, and `tui_pr.go` for pull request review) and short `tui` and
+`herdr` dispatches in `main.go`. Nothing under `web/` is touched, so syncing
+from upstream stays conflict-free.
 
 ## How it reaches the engine
 
@@ -208,9 +209,10 @@ open PRs"; there is no paging. Only GitHub is supported.
 How it fits together:
 
 - **One engine per pull request.** The opener (`tui_pr.go`) checks the pull
-  request out (from the local clone when it is the same repository, otherwise
-  the workbench's known clone) and serves it with the same in-process engine the
-  browser uses, so the diff is the merge-base diff px0 already computes.
+  request out (a worktree of the local clone when it is the same repository,
+  otherwise of the workbench's known clone, otherwise a fresh clone of the head
+  branch) and serves it with the same in-process engine the browser uses, so
+  the diff is the merge-base diff px0 already computes.
   `engine.Switch` swaps the app's client to it and back (`Leave`, or the first
   row of the `R` list), and closes the old engine.
 - **`engine.PRAPI`** (`pr.go`, `pr_http.go`, `pr_fake.go`) is its own interface,
