@@ -73,7 +73,7 @@ func Toggle(c Client, a Active, px0 string) (Outcome, error) {
 			return Outcome{}, err
 		}
 		if err := c.Run(p.ID, startCommand(px0, a.Pane)); err != nil {
-			return Outcome{}, fmt.Errorf("start px0 in pane %s: %w", p.ID, err)
+			return Outcome{}, fmt.Errorf("start BoomIDE in pane %s: %w", p.ID, err)
 		}
 		return Outcome{Opened, p.ID}, nil
 	case a.Pane != viewer:
@@ -83,7 +83,7 @@ func Toggle(c Client, a Active, px0 string) (Outcome, error) {
 		return Outcome{FocusedViewer, viewer}, nil
 	}
 	if !hasPane(panes, tab, origin) {
-		return Outcome{}, fmt.Errorf("the pane px0 was opened from (%s) is gone", origin)
+		return Outcome{}, fmt.Errorf("the pane BoomIDE was opened from (%s) is gone", origin)
 	}
 	if err := c.Focus(origin); err != nil {
 		return Outcome{}, err
@@ -183,7 +183,7 @@ func hasPane(panes []Pane, tab, id string) bool {
 // error stays readable.
 func startCommand(px0, origin string) string {
 	script := shQuote(px0) + " tui " + OriginFlag + " " + shQuote(origin) +
-		`; s=$?; [ "$s" = 0 ] || { printf '\npx0 exited with status %s. Press Enter to close. ' "$s"; read -r _; }`
+		`; s=$?; [ "$s" = 0 ] || { printf '\nBoomIDE exited with status %s. Press Enter to close. ' "$s"; read -r _; }`
 	return "exec sh -c " + shQuote(script)
 }
 

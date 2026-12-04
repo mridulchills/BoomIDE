@@ -39,18 +39,18 @@ func herdrBin(getenv func(string) string) string {
 // A failed toggle also shows its error as a herdr notification.
 func herdrCommand(args []string, getenv func(string) string, c herdr.Client, exe string, out io.Writer) error {
 	if len(args) == 0 || args[0] != "toggle" {
-		return fmt.Errorf("usage: px0 herdr toggle [--pane <id>] [--cwd <dir>]")
+		return fmt.Errorf("usage: boomide herdr toggle [--pane <id>] [--cwd <dir>]")
 	}
-	fs := flag.NewFlagSet("px0 herdr toggle", flag.ContinueOnError)
+	fs := flag.NewFlagSet("boomide herdr toggle", flag.ContinueOnError)
 	fs.SetOutput(out)
-	pane := fs.String("pane", firstNonEmpty(getenv("HERDR_ACTIVE_PANE_ID"), getenv("HERDR_PANE_ID")), "pane to open px0 beside (default: the active pane)")
-	cwd := fs.String("cwd", "", "directory px0 reviews (default: where the pane's foreground process works, else the pane's working directory)")
+	pane := fs.String("pane", firstNonEmpty(getenv("HERDR_ACTIVE_PANE_ID"), getenv("HERDR_PANE_ID")), "pane to open BoomIDE beside (default: the active pane)")
+	cwd := fs.String("cwd", "", "directory BoomIDE reviews (default: where the pane's foreground process works, else the pane's working directory)")
 	if err := fs.Parse(args[1:]); err != nil {
 		return err
 	}
 	res, err := herdr.Toggle(c, herdr.Active{Pane: *pane, Tab: getenv("HERDR_ACTIVE_TAB_ID"), CWD: *cwd, PaneCWD: getenv("HERDR_ACTIVE_PANE_CWD")}, exe)
 	if err != nil {
-		return errors.Join(err, c.Notify("px0", err.Error()))
+		return errors.Join(err, c.Notify("BoomIDE", err.Error()))
 	}
 	fmt.Fprintf(out, "%s %s\n", res.Kind, res.Pane)
 	return nil

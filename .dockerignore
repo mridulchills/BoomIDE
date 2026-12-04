@@ -1,6 +1,7 @@
 .git
 dist/
 bench-repos/
+boomide
 px0
 *.test
 *.prof

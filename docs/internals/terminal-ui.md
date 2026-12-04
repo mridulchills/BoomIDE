@@ -1,6 +1,6 @@
-# Terminal UI (`px0 tui`)
+# Terminal UI (`boomide tui`)
 
-`px0 tui [directory | pr-url]` reviews a repository's changes, or a GitHub pull
+`boomide tui [directory | pr-url]` reviews a repository's changes, or a GitHub pull
 request, inside a terminal pane instead of a browser window: a changed-files
 list on the left, a color-coded diff on the right. It is built for reading what
 a coding agent changed and moving around the code; it never edits files.
@@ -13,10 +13,10 @@ from upstream stays conflict-free.
 
 ## How it reaches the engine
 
-`px0 tui` starts the engine in-process on a loopback ephemeral port
+`boomide tui` starts the engine in-process on a loopback ephemeral port
 (`startTUIEngine` in `tui_cmd.go`: the same `NewServer` the browser uses, bound
 to `127.0.0.1:0`) and hands the UI one thing: its base URL. The UI talks to it
-over px0's existing JSON API:
+over BoomIDE's existing JSON API:
 
 | Need | Endpoint |
 | :--- | :--- |
@@ -145,7 +145,7 @@ Later features add to the UI without editing core views:
   mouse drag or by `V` on the keyboard. `selection.Sink.Send(sel, comment)`
   receives it through `Host.SendToAgent(sel, comment)` (or
   `Host.SendSelection()`, which sends the current selection with no comment);
-  the default `selection.Noop` discards it. `px0 tui` configures a
+  the default `selection.Noop` discards it. `boomide tui` configures a
   `herdr.Sink`.
 - **Notices.** A panel or action returns `app.Notify(text)` or
   `app.NotifyError(text)` to show a message in the footer for a few seconds.
@@ -168,14 +168,14 @@ Later features add to the UI without editing core views:
 
 ## herdr integration
 
-`px0 herdr toggle` is the command behind Cmd+E. Bind it in herdr's
+`boomide herdr toggle` is the command behind Cmd+E. Bind it in herdr's
 `config.toml`:
 
 ```toml
 [[keys.command]]
 key = "cmd+e"
 type = "shell"
-command = "px0 herdr toggle"
+command = "boomide herdr toggle"
 
 [ui.toast]
 delivery = "herdr"
@@ -189,25 +189,25 @@ with either setting.
 herdr gives a shell key command `HERDR_ACTIVE_PANE_ID`, `HERDR_ACTIVE_TAB_ID`,
 `HERDR_ACTIVE_PANE_CWD`, `HERDR_BIN_PATH` and `HERDR_SOCKET_PATH`; the toggle
 reads them (and `HERDR_PANE_ID` when run by hand; `--pane` and `--cwd`
-override). It keeps no state: it finds px0 by looking for
-`px0 tui --herdr-origin <pane>` among the foreground processes of the active
+override). It keeps no state: it finds BoomIDE by looking for
+`boomide tui --herdr-origin <pane>` among the foreground processes of the active
 tab's panes.
 
 | Situation | What the toggle does |
 | :--- | :--- |
-| The tab has no px0 pane | Splits the active pane to the right at 50% (focused, in the directory where the pane's foreground process, the agent, works, else the pane's working directory) and starts `px0 tui --herdr-origin <active pane>` there. |
-| The tab has a px0 pane, focus is in another pane | Focuses the px0 pane. |
-| Focus is in the px0 pane | Focuses the pane px0 was opened from (the origin), if that pane still exists. |
+| The tab has no BoomIDE pane | Splits the active pane to the right at 50% (focused, in the directory where the pane's foreground process, the agent, works, else the pane's working directory) and starts `boomide tui --herdr-origin <active pane>` there. |
+| The tab has a BoomIDE pane, focus is in another pane | Focuses the BoomIDE pane. |
+| Focus is in the BoomIDE pane | Focuses the pane BoomIDE was opened from (the origin), if that pane still exists. |
 
-The toggle focuses panes by pane id, so Cmd+E reaches px0 from any pane in the
+The toggle focuses panes by pane id, so Cmd+E reaches BoomIDE from any pane in the
 tab, and returns to the origin even after the origin pane was split or the
 layout changed. If the origin pane is gone, the toggle fails and leaves focus
 where it is. A key command's output is not shown, so the toggle shows every
 failure as a herdr notification (visible only with the `[ui.toast]` setting
 above).
 
-When px0 exits (`q`) its shell exits and herdr closes the pane; herdr moves
-focus back to a neighbor. If px0 fails, the pane stays until Enter so the error
+When BoomIDE exits (`q`) its shell exits and herdr closes the pane; herdr moves
+focus back to a neighbor. If BoomIDE fails, the pane stays until Enter so the error
 can be read.
 
 The herdr calls used (all through `herdr.CLI`, which takes a `Runner` and a
@@ -216,11 +216,11 @@ The herdr calls used (all through `herdr.CLI`, which takes a `Runner` and a
 | Purpose | Command |
 | :--- | :--- |
 | Find the tab's panes | `herdr pane list` |
-| Recognize px0 and read its origin | `herdr pane process-info --pane <id>` |
+| Recognize BoomIDE and read its origin | `herdr pane process-info --pane <id>` |
 | Open the split | `herdr pane split <active> --direction right --ratio 0.5 --focus [--cwd <dir>]` |
-| Start px0 | `herdr pane run <new> "exec sh -c '<px0> tui --herdr-origin <active>; ...'"` |
+| Start BoomIDE | `herdr pane run <new> "exec sh -c '<boomide> tui --herdr-origin <active>; ...'"` |
 | Move focus | socket request `pane.focus` with `{"pane_id": "<id>"}`, sent to the socket named by `HERDR_SOCKET_PATH` (herdr 0.9 has no command-line way to focus a pane by id: `pane focus` moves by direction and `agent focus` takes only agents) |
-| Report a failed toggle | `herdr notification show px0 --body <error>` |
+| Report a failed toggle | `herdr notification show BoomIDE --body <error>` |
 | Send to the agent | `herdr pane process-info --pane <origin>` (is an agent in the foreground?), then `herdr pane send-text <origin> <text>` |
 
 ### Sending to the agent
@@ -246,7 +246,7 @@ terminal, and the fence grows past any backticks in the code. A message over
 64 KB is refused. Outside herdr, or when the origin pane is gone, the footer
 says so and nothing is sent.
 
-px0 types into the origin pane only while a coding agent is in its
+BoomIDE types into the origin pane only while a coding agent is in its
 foreground: Claude Code or another agent herdr recognizes (the kinds of
 `herdr agent start --kind`), found by the executable's name, or the name of the
 script an interpreter such as `node` runs. If the agent has exited and the pane
@@ -256,7 +256,7 @@ press Enter in the agent pane only after a send succeeds.
 
 ## Pull request review
 
-`px0 tui <github-pr-url>` opens a pull request directly; `R` lists the
+`boomide tui <github-pr-url>` opens a pull request directly; `R` lists the
 repository's newest 50 open pull requests (number, title, author, review state)
 and Enter opens one. When GitHub has more, the list says "showing newest 50
 open PRs"; there is no paging. Only GitHub is supported.
@@ -267,14 +267,14 @@ How it fits together:
   request out (a worktree of the local clone when it is the same repository,
   otherwise of the workbench's known clone, otherwise a fresh clone of the head
   branch) and serves it with the same in-process engine the browser uses, so
-  the diff is the merge-base diff px0 already computes.
+  the diff is the merge-base diff BoomIDE already computes.
   `engine.Switch` swaps the app's client to it and back (`Leave`, or the first
   row of the `R` list), and closes the old engine. Code navigation reads
   through the same `Switch` (it forwards `engine.Navigator` to the current
   engine), so while a pull request is open the finder, search, viewer and `e`
   read its checkout; the editor's root is asked for on every use.
 - **`engine.PRAPI`** (`pr.go`, `pr_http.go`, `pr_fake.go`) is its own interface,
-  not part of `engine.Client`. It reuses px0's existing endpoints:
+  not part of `engine.Client`. It reuses BoomIDE's existing endpoints:
   `/api/pr/meta`, `/api/meta` (forge block), `/api/pr/existing-comments`,
   `/api/pr/comments`, `/api/pr/submit`, `/api/pr/merge-status`,
   `/api/pr/merge`. Auth is the `gh` login (or `GITHUB_TOKEN`) the engine
@@ -302,7 +302,7 @@ How it fits together:
   `PR #N (owner:head -> base, head <short sha>)` and the path of the pull
   request's checkout, which the paths below it are relative to
   (`prreview.Session.Root`). It also says that checkout is a temporary
-  read-only reference px0 deletes when it leaves the pull request, and that a
+  read-only reference BoomIDE deletes when it leaves the pull request, and that a
   fix belongs on the head branch `owner:head` in the agent's own checkout. The
   owner is the head repository's (`headOwner` in `/api/pr/meta`), so a fork's
   branch is never mistaken for a same-named branch of the base repository.
@@ -330,7 +330,7 @@ Keys: `R` list (any view), `c` comment on the selection (diff), `C` comments
 and drafts, `A` approve, `X` request changes, `M` merge, `f` fix with agent.
 They are registered through the keymap, so `?` lists them.
 
-One endpoint was added: `GET /api/tui/pr/list` (`tui_pr.go`). px0 has no
+One endpoint was added: `GET /api/tui/pr/list` (`tui_pr.go`). BoomIDE has no
 endpoint that lists a repository's open pull requests with review state; the
 browser never needed one. It is a GraphQL query using the same token as the
 other pull request endpoints. Only the terminal UI's own engine serves it:

@@ -23,11 +23,11 @@ Type in the compose box and press `Enter` to send (`Shift+Enter` for a new line)
 
 - **Steps**: a collapsible list of what the harness did, such as `Read calc.go` or `Edit server.go`. It is open while the turn runs.
 - **Reply**: the harness's written answer, with code blocks, inline code, bold and bullet lists rendered.
-- **Changed files & Turn Review**: before and after each turn in a Git repository, px0 captures an isolated worktree snapshot commit (`beforeSha` / `afterSha`) in `.git/objects` without touching `HEAD` or `.git/index`. Clicking any changed file chip opens the exact diff introduced by that turn, with a review strip to step through all files touched in that turn (`[f` / `]f`) and **Revert turn** to restore every file touched by that turn back to its pre-turn state. Open tabs reload in place when a turn that changed files finishes.
+- **Changed files & Turn Review**: before and after each turn in a Git repository, BoomIDE captures an isolated worktree snapshot commit (`beforeSha` / `afterSha`) in `.git/objects` without touching `HEAD` or `.git/index`. Clicking any changed file chip opens the exact diff introduced by that turn, with a review strip to step through all files touched in that turn (`[f` / `]f`) and **Revert turn** to restore every file touched by that turn back to its pre-turn state. Open tabs reload in place when a turn that changed files finishes.
 
 Each message continues the same conversation, so "and what about the tests?" works. While a reply is being written you can press **Stop**; whatever the harness already wrote to disk stays.
 
-The **Model** row under the transcript is the same harness and model choice used everywhere else in px0. You can change it mid-thread: px0 starts a fresh session with the new harness and hands it the earlier transcript.
+The **Model** row under the transcript is the same harness and model choice used everywhere else in BoomIDE. You can change it mid-thread: BoomIDE starts a fresh session with the new harness and hands it the earlier transcript.
 
 There is no overlap guard. Threads and inline edits can run at the same time, on the same files, and the last write wins.
 
@@ -49,8 +49,8 @@ The default comes from where you started: the editor section a selection was mad
 
 The list shows every thread for the workspace, most recently active first, with its anchor, turn count and age. A spinner marks a thread that is working, and `!` marks one whose last reply failed. **This file** filters to threads started in the open file. The **Threads** tab shows a pulsing dot while any thread is working, so you can leave it and come back.
 
-Threads are stored on disk and survive restarts. A reply that was still running when px0 exited is marked as interrupted. You can delete a thread using the trash button in its header, by hovering over it in the thread list and clicking its trash button (or pressing `Delete`/`Backspace` when focused), or by running **Threads: Delete Current Thread** from the command palette.
+Threads are stored on disk and survive restarts. A reply that was still running when BoomIDE exited is marked as interrupted. You can delete a thread using the trash button in its header, by hovering over it in the thread list and clicking its trash button (or pressing `Delete`/`Backspace` when focused), or by running **Threads: Delete Current Thread** from the command palette.
 
 ## Requirements
 
-Threads use the coding harness you have selected, the same as inline edits, and are unavailable with `-no-agent`. Harnesses that px0 can hand a session id (Claude Code, and Cursor Agent) keep their own memory of the conversation. With any other harness, px0 sends the earlier transcript along with each message, which works but uses more tokens on long threads.
+Threads use the coding harness you have selected, the same as inline edits, and are unavailable with `-no-agent`. Harnesses that BoomIDE can hand a session id (Claude Code, and Cursor Agent) keep their own memory of the conversation. With any other harness, BoomIDE sends the earlier transcript along with each message, which works but uses more tokens on long threads.

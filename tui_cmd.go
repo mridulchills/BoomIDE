@@ -62,9 +62,9 @@ func runTUI(args []string) {
 	nav.Install(&cfg, sw) // file finder, workspace search, file viewer, editor hand-off
 
 	if prURL != "" {
-		fmt.Fprintf(os.Stderr, "px0: opening %s\n", prURL)
+		fmt.Fprintf(os.Stderr, "boomide: opening %s\n", prURL)
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
-		_, err := reviewer.Open(ctx, prURL, func(msg string) { fmt.Fprintln(os.Stderr, "px0:", msg) })
+		_, err := reviewer.Open(ctx, prURL, func(msg string) { fmt.Fprintln(os.Stderr, "boomide:", msg) })
 		cancel()
 		if err != nil {
 			reviewer.Close()
@@ -84,9 +84,9 @@ func runTUI(args []string) {
 // The origin is the herdr pane of the agent px0 was opened from; `px0 herdr
 // toggle` sets it.
 func parseTUIArgs(args []string, out io.Writer) (dir, origin string, err error) {
-	fs := flag.NewFlagSet("px0 tui", flag.ContinueOnError)
+	fs := flag.NewFlagSet("boomide tui", flag.ContinueOnError)
 	fs.SetOutput(out)
-	fs.StringVar(&origin, "herdr-origin", "", "herdr pane id of the agent pane px0 was opened from (set by `px0 herdr toggle`)")
+	fs.StringVar(&origin, "herdr-origin", "", "herdr pane id of the agent pane BoomIDE was opened from (set by `boomide herdr toggle`)")
 	if err := fs.Parse(args); err != nil {
 		return "", "", err
 	}

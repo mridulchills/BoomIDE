@@ -14,7 +14,7 @@ const maxMessage = 64 << 10
 
 // ErrNoOrigin is returned when px0 was not opened from a herdr pane, so there
 // is no agent to send to.
-var ErrNoOrigin = errors.New("no agent pane: open px0 with Cmd+E from the agent's pane")
+var ErrNoOrigin = errors.New("no agent pane: open BoomIDE with Cmd+E from the agent's pane")
 
 // agents are the coding agents herdr recognizes (`herdr agent start --kind`),
 // by executable name.
@@ -74,7 +74,7 @@ func (s *Sink) Send(sel selection.Selection, comment string) error {
 	if err != nil {
 		var he *Error
 		if errors.As(err, &he) && he.Code == CodePaneNotFound {
-			return fmt.Errorf("agent pane %s is gone: reopen px0 with Cmd+E", s.origin)
+			return fmt.Errorf("agent pane %s is gone: reopen BoomIDE with Cmd+E", s.origin)
 		}
 		return fmt.Errorf("send to agent pane %s: %w", s.origin, err)
 	}
