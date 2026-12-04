@@ -140,7 +140,8 @@ type Note struct {
 	Lines []string // the text, one entry per screen row
 }
 
-// FileDiff is one file's changes against HEAD.
+// FileDiff is one file's changes against a base: HEAD, the index, a commit's
+// parent or a merge-base.
 type FileDiff struct {
 	Path   string
 	Binary bool
@@ -169,8 +170,9 @@ type Client interface {
 	Meta(ctx context.Context) (Meta, error)
 	// Changes returns the current change list.
 	Changes(ctx context.Context) (Snapshot, error)
-	// Diff returns one file's diff against HEAD. Untracked files come back as
-	// all-added.
+	// Diff returns one file's diff for its group: Staged is the index against
+	// HEAD, Unstaged the working tree against the index (against the merge-base
+	// for a pull request). Untracked files come back as all-added.
 	Diff(ctx context.Context, path string, group Group) (FileDiff, error)
 	// Subscribe streams a snapshot now and again after every change until ctx
 	// ends, when the channel is closed. Implementations reconnect on their own
