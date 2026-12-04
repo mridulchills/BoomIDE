@@ -575,7 +575,7 @@ func BenchmarkViewLargeDiffScrolled(b *testing.B) {
 	m := New(Config{Engine: f, PollInterval: -1})
 	defer m.Close()
 	m.Update(tea.WindowSizeMsg{Width: 120, Height: 40})
-	snap, _ := f.Changes(nil)
+	snap, _ := f.Changes(context.Background())
 	m.Update(m.applySnapshot(snap)())
 	m.dScroll = 50000
 	m.dHScroll = 40
