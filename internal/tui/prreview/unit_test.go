@@ -829,3 +829,49 @@ func TestNotedForwardsNavigationToThePullRequestEngine(t *testing.T) {
 		t.Error("a client without navigation should report an error")
 	}
 }
+
+// ctxBlindOpener is an Opener that, like the git commands in checkoutPR,
+// does not stop when its context ends: it finishes only when released.
+type ctxBlindOpener struct {
+	*fakeOpener
+	started chan struct{}
+	release chan struct{}
+}
+
+func (o ctxBlindOpener) Open(ctx context.Context, url string, progress func(string)) (Session, error) {
+	close(o.started)
+	<-o.release
+	return o.fakeOpener.Open(ctx, url, progress)
+}
+
+// Quitting while a pull request is still opening must cancel the open, wait for
+// it and release what it checked out, so nothing is left in the user's repo.
+func TestCloseWaitsForOpenInFlight(t *testing.T) {
+	w := newWorld()
+	op := ctxBlindOpener{fakeOpener: w.opener, started: make(chan struct{}), release: make(chan struct{})}
+	rv := New(Config{Switch: engine.NewSwitch(w.local), Opener: op})
+
+	openErr := make(chan error, 1)
+	go func() { _, err := rv.Open(context.Background(), prURL, nil); openErr <- err }()
+	<-op.started
+
+	closed := make(chan struct{})
+	go func() { rv.Close(); close(closed) }()
+	select {
+	case <-closed:
+		t.Fatal("Close returned while an open was still running")
+	case <-time.After(50 * time.Millisecond):
+	}
+
+	close(op.release)
+	<-closed
+	if err := <-openErr; err == nil {
+		t.Error("an open cancelled by Close should fail")
+	}
+	if n := w.opener.closedCount(); n != 1 {
+		t.Errorf("the in-flight session must be released exactly once, closed %d", n)
+	}
+	if _, ok := rv.Active(); ok {
+		t.Error("no pull request may be active after Close")
+	}
+}

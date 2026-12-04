@@ -94,6 +94,11 @@ type Reviewer struct {
 
 	mu  sync.Mutex
 	cur *active
+	// opens are the Open calls in flight: Close cancels them and waits, so a
+	// checkout still running when the program ends is released, not left in
+	// the user's repository.
+	opens   sync.WaitGroup
+	cancels map[*struct{}]context.CancelFunc
 
 	list     *listPanel
 	comment  *commentPanel
@@ -224,6 +229,23 @@ func (r *Reviewer) Open(ctx context.Context, url string, progress func(string)) 
 	if r.cfg.Opener == nil {
 		return engine.PRInfo{}, errors.New("pull request review is not available")
 	}
+	r.mu.Lock()
+	ctx, cancel := context.WithCancel(ctx)
+	key := new(struct{})
+	if r.cancels == nil {
+		r.cancels = map[*struct{}]context.CancelFunc{}
+	}
+	r.cancels[key] = cancel
+	r.opens.Add(1)
+	r.mu.Unlock()
+	defer func() {
+		r.mu.Lock()
+		delete(r.cancels, key)
+		r.mu.Unlock()
+		cancel()
+		r.opens.Done()
+	}()
+
 	sess, err := r.cfg.Opener.Open(ctx, url, progress)
 	if err != nil {
 		return engine.PRInfo{}, err
@@ -274,13 +296,18 @@ func (r *Reviewer) Leave() {
 	old.sess.Close()
 }
 
-// Close releases the open pull request without touching the app. Call it
-// when the program ends.
+// Close releases the open pull request without touching the app, cancels any
+// open still in progress and waits until it has cleaned up. Call it when the
+// program ends.
 func (r *Reviewer) Close() {
 	r.mu.Lock()
 	old := r.cur
 	r.cur = nil
+	for _, c := range r.cancels {
+		c()
+	}
 	r.mu.Unlock()
+	r.opens.Wait()
 	if old != nil {
 		old.sess.Close()
 	}
