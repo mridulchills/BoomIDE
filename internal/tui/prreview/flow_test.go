@@ -263,7 +263,7 @@ func TestReadOnlyShowsTheExactStep(t *testing.T) {
 	h.selectLines(1)
 	for _, k := range []string{"c", "A", "X", "M"} {
 		h.key(k)
-		h.wantScreen("Read-only", "no GitHub token", "gh auth login", "GITHUB_TOKEN", "again (R)")
+		h.wantScreen("Read-only", "has no GitHub", "gh auth login", "GITHUB_TOKEN", "again (R)")
 		h.key("esc")
 		h.wantNoScreen("Read-only")
 	}
@@ -471,7 +471,7 @@ func TestFixSendsTheCommentToTheAgent(t *testing.T) {
 
 // wantContext is what the agent is told about pull request 7 in newWorld.
 const wantContext = "PR #7 (o:add-a -> main, head abcdef1)\n" +
-	"Paths below are relative to the PR checkout /tmp/px0-pr-7, a temporary read-only reference that px0 deletes when it leaves the PR\n" +
+	"Paths below are relative to the PR checkout /tmp/px0-pr-7, a temporary read-only reference that BoomIDE deletes when it leaves the PR\n" +
 	"Make any fix on the head branch o:add-a in your own checkout"
 
 // A fork's branch is not in the reviewer's clone, and may share its name with
@@ -485,7 +485,7 @@ func TestContextNamesTheForkThatHoldsTheHeadBranch(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := "PR #7 (contributor:main -> main, head abcdef1)\n" +
-		"Paths below are relative to the PR checkout /tmp/px0-pr-7, a temporary read-only reference that px0 deletes when it leaves the PR\n" +
+		"Paths below are relative to the PR checkout /tmp/px0-pr-7, a temporary read-only reference that BoomIDE deletes when it leaves the PR\n" +
 		"Make any fix on the head branch contributor:main in your own checkout"
 	if got := h.sink.sels[0].Context; got != want {
 		t.Errorf("context = %q\nwant      %q", got, want)

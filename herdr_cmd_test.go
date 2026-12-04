@@ -64,7 +64,7 @@ func TestHerdrToggleFailureShowsNotification(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "pane_not_found") {
 		t.Fatalf("err = %v", err)
 	}
-	if got, want := f.Calls[len(f.Calls)-1], "Notify px0 "+err.Error(); got != want {
+	if got, want := f.Calls[len(f.Calls)-1], "Notify BoomIDE "+err.Error(); got != want {
 		t.Errorf("last call = %q, want %q", got, want)
 	}
 
@@ -79,7 +79,7 @@ func TestHerdrToggleFailureShowsNotification(t *testing.T) {
 func TestHerdrCommandErrors(t *testing.T) {
 	var out bytes.Buffer
 	for _, args := range [][]string{nil, {"focus"}} {
-		if err := herdrCommand(args, env(nil), &herdr.Fake{}, "px0", &out); err == nil || !strings.Contains(err.Error(), "usage: px0 herdr toggle") {
+		if err := herdrCommand(args, env(nil), &herdr.Fake{}, "px0", &out); err == nil || !strings.Contains(err.Error(), "usage: boomide herdr toggle") {
 			t.Errorf("%v: err = %v", args, err)
 		}
 	}

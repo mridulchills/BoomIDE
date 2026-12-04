@@ -315,10 +315,16 @@ func (c *wbChild) failure() string {
 	c.logMu.Lock()
 	defer c.logMu.Unlock()
 	for i := len(c.log) - 1; i >= 0; i-- {
-		if strings.HasPrefix(c.log[i], "px0: ") {
+		if strings.HasPrefix(c.log[i], "boomide: ") || strings.HasPrefix(c.log[i], "px0: ") {
 			msg := c.log[i]
-			for strings.HasPrefix(msg, "px0: ") {
-				msg = strings.TrimPrefix(msg, "px0: ")
+			for {
+				if rest, ok := strings.CutPrefix(msg, "boomide: "); ok {
+					msg = rest
+				} else if rest, ok := strings.CutPrefix(msg, "px0: "); ok {
+					msg = rest
+				} else {
+					break
+				}
 			}
 			return msg
 		}
@@ -328,7 +334,7 @@ func (c *wbChild) failure() string {
 			return s
 		}
 	}
-	return "px0 exited unexpectedly"
+	return "BoomIDE exited unexpectedly"
 }
 
 type workbench struct {
@@ -420,7 +426,7 @@ func (wb *workbench) start(it wbItem, forget bool) *wbChild {
 		ctx: ctx, cancel: cancel, lastActive: time.Now()}
 	wb.children[it.ID] = c
 	if wb.closing {
-		c.state, c.err = "failed", "px0 is shutting down"
+		c.state, c.err = "failed", "BoomIDE is shutting down"
 		cancel()
 		close(c.done)
 		return c
@@ -550,7 +556,7 @@ func (wb *workbench) run(c *wbChild, it wbItem, forget bool) {
 		}
 		msg := c.failure()
 		if err == nil && msg == "" {
-			msg = "px0 exited before it was ready"
+			msg = "BoomIDE exited before it was ready"
 		}
 		failed(msg)
 		return
@@ -691,7 +697,7 @@ func trustedGet(w http.ResponseWriter, r *http.Request) bool {
 	}
 	host = strings.Trim(host, "[]")
 	if host != "localhost" && net.ParseIP(host) == nil {
-		fail(w, http.StatusForbidden, "open px0 by IP address or localhost")
+		fail(w, http.StatusForbidden, "open BoomIDE by IP address or localhost")
 		return false
 	}
 	return true
@@ -1063,7 +1069,7 @@ func (wb *workbench) resolveTarget(target string) (wbItem, error) {
 	}
 	if _, pt, ok := DetectPRURL(target); ok {
 		if gitDisabled {
-			return wbItem{}, errors.New("git is required for PR review; restart px0 without -no-git")
+			return wbItem{}, errors.New("git is required for PR review; restart BoomIDE without -no-git")
 		}
 		return wbPRItem(pt), nil
 	}
@@ -1254,7 +1260,7 @@ var holdingTmpl = template.Must(template.New("holding").Parse(`<!doctype html>
 <base href="{{.Base}}">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 {{if .Starting}}<meta http-equiv="refresh" content="1; url={{.Self}}">{{end}}
-<title>{{if .Starting}}Opening…{{else}}px0{{end}}</title>
+<title>{{if .Starting}}Opening…{{else}}BoomIDE{{end}}</title>
 <link rel="icon" type="image/x-icon" href="https://px0.ai/favicon.ico">
 <link rel="stylesheet" href="static/style.css">
 <link rel="stylesheet" href="static/themes.css">
@@ -1263,8 +1269,8 @@ var holdingTmpl = template.Must(template.New("holding").Parse(`<!doctype html>
 <body class="wb">
 <main class="wb-holding">
   <div class="empty-logo">
-    <img class="logo-dark" src="https://px0.ai/logo/px0-logo-dark.png" alt="px0" width="160" height="60">
-    <img class="logo-light" src="https://px0.ai/logo/px0-logo-light.png" alt="px0" width="160" height="60">
+    <img class="logo-dark" src="https://px0.ai/logo/px0-logo-dark.png" alt="BoomIDE" width="160" height="60">
+    <img class="logo-light" src="https://px0.ai/logo/px0-logo-light.png" alt="BoomIDE" width="160" height="60">
   </div>
   {{if .Starting}}
   <p class="wb-holding-msg"><span class="wb-spin" aria-hidden="true"></span>Opening <b>{{.Title}}</b>…</p>

@@ -1,6 +1,8 @@
 dist/
 bench-repos/
+boomide
 px0
+boomide.exe
 px0.exe
 *.test
 *.prof
@@ -26,4 +28,5 @@ web/vendor/*.min.js.gz
 
 # Logs
 *.log
+boomide
 px0

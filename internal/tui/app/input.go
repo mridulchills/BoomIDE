@@ -278,7 +278,12 @@ func (m *Model) wheel(ev tea.Mouse) {
 // Host implementation.
 
 // Selection implements Host.
-func (m *Model) Selection() selection.Selection { return m.selection }
+func (m *Model) Selection() selection.Selection {
+	if sp, ok := m.panel.(SelectionProvider); ok {
+		return sp.Selection()
+	}
+	return m.selection
+}
 
 // Current implements Host.
 func (m *Model) Current() (engine.Change, bool) {
@@ -302,7 +307,7 @@ func (m *Model) OpenPanel(id string) {
 func (m *Model) ClosePanel() { m.panel = nil }
 
 // SendSelection implements Host.
-func (m *Model) SendSelection() error { return m.SendToAgent(m.selection, "") }
+func (m *Model) SendSelection() error { return m.SendToAgent(m.Selection(), "") }
 
 // SendToAgent implements Host.
 func (m *Model) SendToAgent(sel selection.Selection, comment string) error {

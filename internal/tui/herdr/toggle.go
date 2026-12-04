@@ -2,6 +2,7 @@ package herdr
 
 import (
 	"fmt"
+	"os"
 	"strings"
 )
 
@@ -14,7 +15,12 @@ const OriginFlag = "--herdr-origin"
 type Active struct {
 	Pane string // pane id
 	Tab  string // tab id; found from the pane list when empty
-	CWD  string // working directory; the new pane inherits it when empty
+	CWD  string // directory px0 reviews, set by the caller; wins over everything else
+	// PaneCWD is the working directory herdr reports for the pane. It is the
+	// fallback when CWD is empty and the pane's foreground process has no
+	// usable directory. The new pane inherits the pane's directory when both
+	// are empty.
+	PaneCWD string
 }
 
 // Kind says what Toggle did.
@@ -62,12 +68,12 @@ func Toggle(c Client, a Active, px0 string) (Outcome, error) {
 	viewer, origin, found := findViewer(c, panes, tab)
 	switch {
 	case !found:
-		p, err := c.Split(a.Pane, a.CWD)
+		p, err := c.Split(a.Pane, openCWD(c, a))
 		if err != nil {
 			return Outcome{}, err
 		}
 		if err := c.Run(p.ID, startCommand(px0, a.Pane)); err != nil {
-			return Outcome{}, fmt.Errorf("start px0 in pane %s: %w", p.ID, err)
+			return Outcome{}, fmt.Errorf("start BoomIDE in pane %s: %w", p.ID, err)
 		}
 		return Outcome{Opened, p.ID}, nil
 	case a.Pane != viewer:
@@ -77,12 +83,53 @@ func Toggle(c Client, a Active, px0 string) (Outcome, error) {
 		return Outcome{FocusedViewer, viewer}, nil
 	}
 	if !hasPane(panes, tab, origin) {
-		return Outcome{}, fmt.Errorf("the pane px0 was opened from (%s) is gone", origin)
+		return Outcome{}, fmt.Errorf("the pane BoomIDE was opened from (%s) is gone", origin)
 	}
 	if err := c.Focus(origin); err != nil {
 		return Outcome{}, err
 	}
 	return Outcome{FocusedOrigin, origin}, nil
+}
+
+// openCWD is the directory px0 opens in: the explicit one, else the working
+// directory of the pane's foreground process, else the pane's own. The pane's
+// directory can be a clean primary checkout while its agent works in another
+// git worktree, so the agent's directory comes first.
+func openCWD(c Client, a Active) string {
+	if a.CWD != "" {
+		return a.CWD
+	}
+	if procs, err := c.Processes(a.Pane); err == nil {
+		if d := foregroundCWD(procs); d != "" {
+			return d
+		}
+	}
+	return a.PaneCWD
+}
+
+// foregroundCWD is the working directory of the foreground process group
+// leader, else of the first process with a usable one. A directory that does
+// not exist is not usable.
+func foregroundCWD(procs []Process) string {
+	for _, p := range procs {
+		if p.PID != 0 && p.PID == p.PGID && isDir(p.CWD) {
+			return p.CWD
+		}
+	}
+	for _, p := range procs {
+		if isDir(p.CWD) {
+			return p.CWD
+		}
+	}
+	return ""
+}
+
+func isDir(path string) bool {
+	if path == "" {
+		return false
+	}
+	fi, err := os.Stat(path)
+	return err == nil && fi.IsDir()
 }
 
 // findViewer finds the px0 pane in tab and the origin recorded on its command
@@ -136,7 +183,7 @@ func hasPane(panes []Pane, tab, id string) bool {
 // error stays readable.
 func startCommand(px0, origin string) string {
 	script := shQuote(px0) + " tui " + OriginFlag + " " + shQuote(origin) +
-		`; s=$?; [ "$s" = 0 ] || { printf '\npx0 exited with status %s. Press Enter to close. ' "$s"; read -r _; }`
+		`; s=$?; [ "$s" = 0 ] || { printf '\nBoomIDE exited with status %s. Press Enter to close. ' "$s"; read -r _; }`
 	return "exec sh -c " + shQuote(script)
 }
 

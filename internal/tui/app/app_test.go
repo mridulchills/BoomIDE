@@ -177,7 +177,7 @@ func fixture() *engine.Fake {
 func TestStartupOpensFirstFile(t *testing.T) {
 	h := newHarness(t, fixture(), Config{})
 	h.start(140, 30)
-	h.must("px0")
+	h.must("BoomIDE")
 	h.must("demo")
 	h.must("feature ↑2 ↓1")
 	h.must("4 changed")
@@ -1181,7 +1181,7 @@ func TestViewFlags(t *testing.T) {
 	if !v.KeyboardEnhancements.ReportAlternateKeys {
 		t.Error("keyboard enhancements not requested")
 	}
-	if v.WindowTitle != "px0 demo" {
+	if v.WindowTitle != "BoomIDE demo" {
 		t.Errorf("title = %q", v.WindowTitle)
 	}
 }

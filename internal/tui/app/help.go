@@ -1,6 +1,7 @@
 package app
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/charmbracelet/x/ansi"
@@ -45,8 +46,17 @@ var sectionTitle = map[keymap.Context]string{
 
 func (p *helpPanel) View(width, height int, th theme.Theme) []string {
 	var lines []string
-	for _, sec := range p.keys.Help(keymap.Global, keymap.Files, keymap.Diff) {
+	order := []keymap.Context{keymap.Global, keymap.Files, keymap.Diff}
+	for _, c := range p.keys.Contexts() {
+		if c != keymap.Overlay && !slices.Contains(order, c) {
+			order = append(order, c) // contexts that later features registered
+		}
+	}
+	for _, sec := range p.keys.Help(order...) {
 		title := sectionTitle[sec.Context]
+		if title == "" {
+			title = p.keys.Title(sec.Context)
+		}
 		if title == "" {
 			title = string(sec.Context)
 		}

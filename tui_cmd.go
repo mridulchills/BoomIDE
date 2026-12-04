@@ -14,6 +14,7 @@ import (
 	"px0/internal/tui/engine"
 	"px0/internal/tui/handoff"
 	"px0/internal/tui/herdr"
+	"px0/internal/tui/nav"
 	"px0/internal/tui/prreview"
 	"px0/internal/ui"
 )
@@ -45,7 +46,8 @@ func runTUI(args []string) {
 	}
 	// The pull request reviewer swaps its engine in and out of the switch, so
 	// the app keeps one client whether it shows local changes or a pull request.
-	sw := engine.NewSwitch(engine.NewHTTP(baseURL, nil))
+	client := engine.NewHTTP(baseURL, nil)
+	sw := engine.NewSwitch(client)
 	reviewer := prreview.New(prreview.Config{
 		Switch: sw,
 		Local:  engine.NewPRHTTP(baseURL, nil),
@@ -57,11 +59,12 @@ func runTUI(args []string) {
 	}
 	handoff.Install(&cfg)
 	reviewer.Extend(&cfg)
+	nav.Install(&cfg, sw) // file finder, workspace search, file viewer, editor hand-off
 
 	if prURL != "" {
-		fmt.Fprintf(os.Stderr, "px0: opening %s\n", prURL)
+		fmt.Fprintf(os.Stderr, "boomide: opening %s\n", prURL)
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
-		_, err := reviewer.Open(ctx, prURL, func(msg string) { fmt.Fprintln(os.Stderr, "px0:", msg) })
+		_, err := reviewer.Open(ctx, prURL, func(msg string) { fmt.Fprintln(os.Stderr, "boomide:", msg) })
 		cancel()
 		if err != nil {
 			reviewer.Close()
@@ -81,9 +84,9 @@ func runTUI(args []string) {
 // The origin is the herdr pane of the agent px0 was opened from; `px0 herdr
 // toggle` sets it.
 func parseTUIArgs(args []string, out io.Writer) (dir, origin string, err error) {
-	fs := flag.NewFlagSet("px0 tui", flag.ContinueOnError)
+	fs := flag.NewFlagSet("boomide tui", flag.ContinueOnError)
 	fs.SetOutput(out)
-	fs.StringVar(&origin, "herdr-origin", "", "herdr pane id of the agent pane px0 was opened from (set by `px0 herdr toggle`)")
+	fs.StringVar(&origin, "herdr-origin", "", "herdr pane id of the agent pane BoomIDE was opened from (set by `boomide herdr toggle`)")
 	if err := fs.Parse(args); err != nil {
 		return "", "", err
 	}
