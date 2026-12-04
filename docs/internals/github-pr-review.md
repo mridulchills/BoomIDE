@@ -75,6 +75,7 @@ Both use `forge.go`'s `forgeAPI`, which handles one JSON request, decodes a 2xx 
   - `State`, `Merged`, `MergedAt`
   - `Draft`
   - `BaseRef`, `HeadRef`, `HeadSHA`
+  - `HeadOwner` (GitHub only: owner of the repository `HeadRef` is in)
   - `HeadRepoCloneURL`, `HeadIsFork`
 
 ### URL Matching & Routing
