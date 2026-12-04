@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"fmt"
 	"strings"
 	"testing"
@@ -207,6 +208,12 @@ func TestToggleFileList(t *testing.T) {
 	if h.m.focus != keymap.Diff {
 		t.Error("tab cannot focus a hidden list")
 	}
+	h.key("V")
+	h.key("esc") // clears the selection...
+	h.key("esc") // ...and then has no list to go back to
+	if h.m.focus != keymap.Diff || h.m.diffParams().Cursor < 0 {
+		t.Errorf("esc cannot focus a hidden list: focus=%v", h.m.focus)
+	}
 	h.key("<")
 	if h.m.sz.hidden || h.m.lay.listW == 0 {
 		t.Error("resizing the list brings it back")
@@ -260,33 +267,32 @@ func TestHorizontalScrollKeys(t *testing.T) {
 	h.must("OLDSTART")
 	h.must("NEWSTART")
 	h.key("tab") // focus the diff
-	h.key("l")
+	h.key("shift+right")
 	if h.m.dHScroll != hStep {
-		t.Fatalf("l scrolled to %d", h.m.dHScroll)
+		t.Fatalf("shift+right scrolled to %d", h.m.dHScroll)
 	}
 	h.must("‹")
 	h.mustNot("OLDSTART")
 	h.mustNot("NEWSTART") // both columns moved together
-	h.must("col 9")
-	h.send(keyMsg("l"))
-	h.send(tea.KeyPressMsg{Code: tea.KeyRight})
+	h.send(keyMsg("shift+right"))
+	h.send(keyMsg("shift+right"))
 	if h.m.dHScroll != 3*hStep {
-		t.Errorf("right arrow should scroll too: %d", h.m.dHScroll)
+		t.Errorf("shift+right: %d", h.m.dHScroll)
 	}
-	h.key("h")
+	h.key("shift+left")
 	if h.m.dHScroll != 2*hStep {
-		t.Errorf("h: %d", h.m.dHScroll)
+		t.Errorf("shift+left: %d", h.m.dHScroll)
 	}
 	h.key("0")
 	if h.m.dHScroll != 0 {
 		t.Errorf("0 should return to column 0, got %d", h.m.dHScroll)
 	}
-	h.key("h")
+	h.key("shift+left")
 	if h.m.dHScroll != 0 {
 		t.Error("cannot scroll left of column 0")
 	}
 	for i := 0; i < 100; i++ {
-		h.send(keyMsg("l"))
+		h.send(keyMsg("shift+right"))
 	}
 	max := h.m.dHScroll
 	if max == 0 || max > len(longNew) {
@@ -313,19 +319,19 @@ func TestFileListScrollsOnItsOwn(t *testing.T) {
 	if h.m.focus != keymap.Files {
 		t.Fatal("list starts focused")
 	}
-	h.key("l")
-	h.key("l")
+	h.key("shift+right")
+	h.key("shift+right")
 	if h.m.fHScroll != 2*hStep || h.m.dHScroll != 0 {
 		t.Errorf("list scroll %d, diff scroll %d", h.m.fHScroll, h.m.dHScroll)
 	}
 	h.must("‹go  internal/some")
-	h.key("right")
+	h.key("shift+right")
 	h.key("0")
 	if h.m.fHScroll != 0 {
 		t.Errorf("0 should reset the list: %d", h.m.fHScroll)
 	}
 	for i := 0; i < 50; i++ {
-		h.send(keyMsg("l"))
+		h.send(keyMsg("shift+right"))
 	}
 	if h.m.fHScroll != filelistLimit(h.m) {
 		t.Errorf("list clamps at %d, got %d", filelistLimit(h.m), h.m.fHScroll)
@@ -334,11 +340,45 @@ func TestFileListScrollsOnItsOwn(t *testing.T) {
 	if row := h.line(h.m.lay.bodyTop)[:h.m.lay.listW]; strings.Contains(row, "›") {
 		t.Errorf("nothing continues at the end: %q", row)
 	}
-	// enter still opens the diff; l no longer does.
-	h.key("enter")
-	if h.m.focus != keymap.Diff {
-		t.Error("enter focuses the diff")
+	// l and right still open the diff.
+	for _, k := range []string{"enter", "l", "right"} {
+		h.m.focus = keymap.Files
+		h.key(k)
+		if h.m.focus != keymap.Diff {
+			t.Errorf("%s focuses the diff", k)
+		}
 	}
+}
+
+func TestListScrollFollowsAShorterList(t *testing.T) {
+	f := wideFixture()
+	h := newHarness(t, f, Config{})
+	h.start(100, 30)
+	h.key("j")
+	if h.m.curKey == nil || h.m.curKey.Path != "short.go" {
+		t.Fatalf("open file = %v", h.m.curKey)
+	}
+	for i := 0; i < 50; i++ {
+		h.send(keyMsg("shift+right"))
+	}
+	if h.m.fHScroll == 0 {
+		t.Fatal("the list did not scroll")
+	}
+	// The long file is committed; the open file stays listed and unchanged.
+	s, _ := f.Changes(context.Background())
+	var keep []engine.Change
+	for _, c := range s.Changes {
+		if c.Path == "short.go" {
+			keep = append(keep, c)
+		}
+	}
+	s.Changes = keep
+	f.Push(s)
+	h.settle()
+	if h.m.fHScroll != filelistLimit(h.m) {
+		t.Errorf("list scroll %d, limit %d", h.m.fHScroll, filelistLimit(h.m))
+	}
+	h.must("  M short.go")
 }
 
 func filelistLimit(m *Model) int { return max(m.listLong-(m.lay.listW-4), 0) }
@@ -386,10 +426,10 @@ func TestSelectionKeepsFullTextWhileScrolled(t *testing.T) {
 	h.key("tab")
 	h.key("j") // the cursor starts on the first hunk header
 	h.key("j")
-	h.key(",") // old column
+	h.key("h") // old column
 	h.key("V")
-	h.key("l")
-	h.key("l")
+	h.key("shift+right")
+	h.key("shift+right")
 	h.must("‹")
 	sel := h.m.Selection()
 	if !strings.Contains(sel.Text, longOld) {
@@ -413,24 +453,18 @@ func TestSelectionKeepsFullTextWhileScrolled(t *testing.T) {
 	}
 }
 
-func TestSideKeysMoved(t *testing.T) {
+func TestSideKeysDoNotScroll(t *testing.T) {
 	h := wideHarness(t, 140, 30)
 	h.key("tab")
-	h.key("l") // scrolls; it no longer picks the new column
-	if h.m.dSide != selection.Old && h.m.dSide != selection.New {
-		t.Fatal("side unset")
+	for k, want := range map[string]selection.Side{"h": selection.Old, "l": selection.New, "left": selection.Old, "right": selection.New} {
+		h.key(k)
+		if h.m.dSide != want || h.m.dHScroll != 0 {
+			t.Errorf("%s: side %v, scroll %d", k, h.m.dSide, h.m.dHScroll)
+		}
 	}
-	h.key(",")
-	if h.m.dSide != selection.Old {
-		t.Error(", picks the old column")
-	}
-	h.key(".")
-	if h.m.dSide != selection.New {
-		t.Error(". picks the new column")
-	}
-	h.send(tea.KeyPressMsg{Code: tea.KeyLeft, Mod: tea.ModShift})
-	if h.m.dSide != selection.Old {
-		t.Error("shift+left picks the old column")
+	h.key("shift+right")
+	if h.m.dSide != selection.New || h.m.dHScroll != hStep {
+		t.Errorf("shift+right: side %v, scroll %d", h.m.dSide, h.m.dHScroll)
 	}
 }
 
@@ -501,9 +535,25 @@ func TestKeyBindingsDoNotCollide(t *testing.T) {
 		}
 	}
 	for _, ctx := range []keymap.Context{keymap.Files, keymap.Diff} {
-		for k, want := range map[string]keymap.Action{"h": keymap.ScrollLeft, "left": keymap.ScrollLeft, "l": keymap.ScrollRight, "right": keymap.ScrollRight, "0": keymap.ScrollReset} {
+		for k, want := range map[string]keymap.Action{"shift+left": keymap.ScrollLeft, "shift+right": keymap.ScrollRight, "0": keymap.ScrollReset} {
 			if got, _ := km.Lookup(ctx, k); got != want {
 				t.Errorf("%s in %s = %q, want %q", k, ctx, got, want)
+			}
+		}
+	}
+	// The keys that were there before keep their actions.
+	for _, c := range []struct {
+		ctx  keymap.Context
+		keys []string
+		want keymap.Action
+	}{
+		{keymap.Files, []string{"enter", "l", "right"}, keymap.ListOpen},
+		{keymap.Diff, []string{"h", "left"}, keymap.SideOld},
+		{keymap.Diff, []string{"l", "right"}, keymap.SideNew},
+	} {
+		for _, k := range c.keys {
+			if got, _ := km.Lookup(c.ctx, k); got != c.want {
+				t.Errorf("%s in %s = %q, want %q", k, c.ctx, got, c.want)
 			}
 		}
 	}

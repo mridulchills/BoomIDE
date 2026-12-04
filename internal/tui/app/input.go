@@ -130,7 +130,7 @@ func (m *Model) run(a keymap.Action) tea.Cmd {
 	case keymap.DiffBack:
 		if m.selActive {
 			m.clearSelection()
-		} else {
+		} else if m.lay.hasList() {
 			m.focus = keymap.Files
 		}
 	}

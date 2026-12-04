@@ -83,7 +83,7 @@ func (m *Model) header() string {
 
 func (m *Model) footer() string {
 	th := m.th
-	hints := " q quit · ? help · tab focus · v " + map[bool]string{true: "split view", false: "unified view"}[m.effUni] + " · h/l scroll · < > size"
+	hints := " q quit · ? help · tab focus · v " + map[bool]string{true: "split view", false: "unified view"}[m.effUni] + " · shift+←/→ scroll · < > size"
 	right := ""
 	switch {
 	case m.notice.Text != "":
@@ -123,9 +123,6 @@ func (m *Model) diffTitle() string {
 	stat := ""
 	if m.cur != nil && m.cur.model != nil {
 		stat = theme.Paint(fmt.Sprintf("+%d ", m.cur.add), th.Green, th.Mantle, true) + theme.Paint(fmt.Sprintf("-%d ", m.cur.del), th.Red, th.Mantle, true)
-	}
-	if m.dHScroll > 0 {
-		stat = theme.Paint(fmt.Sprintf("col %d ", m.dHScroll+1), th.Overlay, th.Mantle, false) + stat
 	}
 	statW := ansi.StringWidth(stat)
 	name := ansi.Truncate(" "+m.curKey.Path, max(w-statW, 0), "…")

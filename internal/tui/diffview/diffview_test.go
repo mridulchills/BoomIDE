@@ -507,15 +507,40 @@ func TestClipEdgeCases(t *testing.T) {
 func TestWideRuneAtTheLeftEdge(t *testing.T) {
 	m := diffmodel.New(engine.FileDiff{Path: "f.go", Hunks: []engine.Hunk{{
 		OldStart: 1, NewStart: 1,
-		Rows: []engine.Row{{Kind: engine.Context, OldLine: 1, NewLine: 1, Text: "日本語のテキストです。長い行"}},
+		Rows: []engine.Row{
+			{Kind: engine.Context, OldLine: 1, NewLine: 1, Text: "日本語のテキストです。長い行"},
+			{Kind: engine.Context, OldLine: 2, NewLine: 2, Text: "abc中d"},
+		},
 	}}})
-	for off := 0; off < 20; off++ {
-		for _, unified := range []bool{false, true} {
-			for _, r := range Render(m, Params{Unified: unified, Width: 30, Height: 3, HScroll: off, Cursor: -1}, th) {
-				if ansi.StringWidth(r) != 30 {
-					t.Fatalf("off=%d unified=%v: row is %d wide: %q", off, unified, ansi.StringWidth(r), plain(r))
+	// Width 11 leaves each side-by-side column one cell of text.
+	for _, w := range []int{30, 11, 12, 13} {
+		for off := 0; off < 20; off++ {
+			for _, unified := range []bool{false, true} {
+				for _, r := range Render(m, Params{Unified: unified, Width: w, Height: 4, HScroll: off, Cursor: -1}, th) {
+					if ansi.StringWidth(r) != w {
+						t.Fatalf("w=%d off=%d unified=%v: row is %d wide: %q", w, off, unified, ansi.StringWidth(r), plain(r))
+					}
 				}
 			}
+		}
+	}
+}
+
+func TestBlankLineHasNoLeftMarker(t *testing.T) {
+	m := diffmodel.New(engine.FileDiff{Path: "f.go", Hunks: []engine.Hunk{{
+		OldStart: 1, NewStart: 1,
+		Rows: []engine.Row{
+			{Kind: engine.Context, OldLine: 1, NewLine: 1, Text: strings.Repeat("x", 80)},
+			{Kind: engine.Context, OldLine: 2, NewLine: 2, Text: ""},
+		},
+	}}})
+	for _, unified := range []bool{false, true} {
+		rows := Render(m, Params{Unified: unified, Width: 40, Height: 3, HScroll: 10, Cursor: -1}, th)
+		if got := plain(rows[1]); !strings.Contains(got, "‹") {
+			t.Errorf("unified=%v: a scrolled long line shows ‹: %q", unified, got)
+		}
+		if got := plain(rows[2]); strings.Contains(got, "‹") || ansi.StringWidth(rows[2]) != 40 {
+			t.Errorf("unified=%v: a blank line hides nothing: %q", unified, got)
 		}
 	}
 }

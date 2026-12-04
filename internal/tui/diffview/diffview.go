@@ -243,12 +243,13 @@ func text(s string, emph []diffmodel.Span, width, off int, bg, emphBg color.Colo
 		return ""
 	}
 	var sb strings.Builder
+	total := ansi.StringWidth(s)
 	used, start := 0, max(off, 0)
-	if off > 0 {
+	if off > 0 && total > 0 {
 		sb.WriteString(theme.Paint("‹", th.Overlay, bg, false))
 		used, start = 1, off+1
 	}
-	more := ansi.StringWidth(s) > start+width-used
+	more := total > start+width-used
 	limit := width
 	if more {
 		limit--
@@ -269,7 +270,7 @@ func text(s string, emph []diffmodel.Span, width, off int, bg, emphBg color.Colo
 		if col < start {
 			col += w
 			if col > start { // a wide rune straddles the left edge
-				gap := min(col-start, limit-used)
+				gap := max(min(col-start, limit-used), 0)
 				sb.WriteString(theme.Paint(strings.Repeat(" ", gap), nil, bg, false))
 				used += gap
 			}

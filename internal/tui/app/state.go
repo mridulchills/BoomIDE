@@ -23,6 +23,7 @@ func (m *Model) applySnapshot(s engine.Snapshot) tea.Cmd {
 	m.snap = s
 	m.items = filelist.Items(s)
 	m.listLong = filelist.Longest(m.items)
+	m.clampAll()
 
 	if m.curKey != nil {
 		if i := filelist.Index(m.items, *m.curKey); i >= 0 {

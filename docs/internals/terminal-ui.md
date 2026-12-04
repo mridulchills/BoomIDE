@@ -84,11 +84,12 @@ Each package has a small surface and tests plus a benchmark (`make verify`).
 - **Keyboard.** `q` quits, `?` shows help generated from the keymap. Single
   letters inside lists: `j`/`k` move, `g`/`G` jump, `n`/`N` hunks, `V` selects
   lines, `v` toggles unified, `tab` switches focus, `[`/`]` step through files.
-  Sideways scrolling and sizes (see below): `h`/`l` or left/right scroll the
-  focused pane, `0` returns to column 0, `<`/`>` resize the file list, `-`/`=`
-  (or `+`) move the old/new divider, `ctrl+b` hides or shows the file list. In
-  the diff, `,`/`.` or shift+left/right pick the old or new column for a
-  selection (they were `h`/`l`).
+  Sideways scrolling and sizes (see below): shift+left/right scroll the focused
+  pane, `0` returns to column 0, `<`/`>` resize the file list, `-`/`=` (or `+`)
+  move the old/new divider, `ctrl+b` hides or shows the file list.
+- **Kitty keyboard protocol.** The view requests keyboard enhancements, so
+  terminals that report them (Ghostty) deliver Cmd chords as `super+<key>`;
+  other terminals keep working with single keys.
 
 ### Sizes and sideways scrolling
 
@@ -101,8 +102,9 @@ widths, and scroll the text.
   side-by-side column keeps at least 12 (panes too narrow for two columns stay
   equal). The old column's width is stored as a share of the diff pane, so it
   scales with the window. `ctrl+b` hides the list entirely and moves focus to the
-  diff; resizing the list brings it back. Defaults are unchanged: list 28% of
-  the window (22 to 42 columns), equal columns.
+  diff; `tab` and `esc` keep focus there while the list is hidden. Resizing the
+  list brings it back. Defaults are unchanged: list 28% of the window (22 to 42
+  columns), equal columns.
 - **Dividers.** `layout.onListDivider` and `onColDivider` give the cells the mouse
   can grab. A press there starts a divider drag instead of a selection, and
   motion sets the width from the pointer's column.
@@ -111,17 +113,13 @@ widths, and scroll the text.
   `diffmodel.Model.MaxText` / `MaxWide` through `diffview.MaxScroll`). The old
   and new columns share one offset so matching lines stay aligned. Only the
   text scrolls: line numbers, the sign and the file status letter stay put. A
-  dim `‹` leads a row with text hidden on the left, `›` ends one with text
-  hidden on the right, and the diff title shows `col N`. Hunk headers and
-  review comments scroll with the code. Opening another file returns the
-  diff to column 0.
+  dim `‹` leads a row with text hidden on the left and `›` ends one with text
+  hidden on the right. Hunk headers and review comments scroll with the code.
+  Opening another file returns the diff to column 0.
 - **Selection** and the hand-off use `diffmodel` text, not the drawn slice, so
   scrolling never changes what `a` sends. Rendering still draws only the visible
   rows and, per row, reads only up to the visible edge, so a 100,000-row diff
   scrolls sideways as fast as a small one (`BenchmarkViewLargeDiffScrolled`).
-- **Kitty keyboard protocol.** The view requests keyboard enhancements, so
-  terminals that report them (Ghostty) deliver Cmd chords as `super+<key>`;
-  other terminals keep working with single keys.
 
 ## Extension points
 
