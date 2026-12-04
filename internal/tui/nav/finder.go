@@ -113,11 +113,12 @@ func (f *finder) Update(msg tea.Msg, h app.Host) tea.Cmd {
 		f.err, f.res, f.indexing = "", msg.resp.Results, msg.resp.Indexing
 		f.list.clamp(len(f.res), nil)
 		f.list.ensure(f.listH, len(f.res))
-		if f.openOnAnswer {
-			f.openOnAnswer = false
+		open := f.openOnAnswer
+		f.openOnAnswer = false
+		if open && f.list.cur >= 0 && f.list.cur < len(f.res) {
 			return f.accept(f.list.cur, h)
 		}
-		return f.resume()
+		return f.resume() // nothing to open: keep asking while indexing
 	case findRefreshMsg:
 		if msg.seq == f.seq && f.indexing {
 			return f.ask()
