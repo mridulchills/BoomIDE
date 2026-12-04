@@ -340,9 +340,9 @@ Keys: `R` list (any view), `c` comment on the selection (diff), `C` comments
 and drafts, `A` approve, `X` request changes, `M` merge, `f` fix with agent.
 They are registered through the keymap, so `?` lists them.
 
-One endpoint was added: `GET /api/tui/pr/list` (`tui_pr.go`). px0 has no
-endpoint that lists a repository's open pull requests with review state; the
-browser never needed one. It is a GraphQL query using the same token as the
+Pull request review added one endpoint: `GET /api/tui/pr/list` (`tui_pr.go`).
+px0 has no endpoint that lists a repository's open pull requests with review
+state; the browser never needed one. It is a GraphQL query using the same token as the
 other pull request endpoints. Only the terminal UI's own engine serves it:
 `serveTUIEngine` registers it on the loopback, ephemeral-port server it starts,
 so the browser and workbench servers never expose it and `server.go` is
