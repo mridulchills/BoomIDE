@@ -36,15 +36,16 @@ type entry struct {
 	path  string
 	line  int
 	old   bool
-	// outdated: line is its number in the commit the comment was written
-	// on; the line has since changed.
+	// outdated: line is not counted in the checkout's commit but in commit
+	// (when the forge says which), where the comment was written.
 	outdated bool
+	commit   string
 	who      string
 	body     string
 }
 
 // ref names where the comment is: path:line, or just the path for a comment on
-// the whole file, and "(outdated)" for one whose line has since changed.
+// the whole file, and "(outdated)" for one whose line is not in this checkout.
 func (e entry) ref() string {
 	switch {
 	case e.line <= 0:
@@ -83,7 +84,7 @@ func (p *commentsPanel) start(a *active, path string, sel selection.Selection) {
 	posted, drafts := a.store.all()
 	p.items = p.items[:0]
 	for _, c := range posted {
-		p.items = append(p.items, entry{id: c.ID, path: c.Path, line: c.Line, old: c.Old, outdated: c.Outdated, who: "@" + c.Author, body: c.Body})
+		p.items = append(p.items, entry{id: c.ID, path: c.Path, line: c.Line, old: c.Old, outdated: c.Outdated, commit: c.Commit, who: "@" + c.Author, body: c.Body})
 	}
 	for _, d := range drafts {
 		p.items = append(p.items, entry{draft: true, id: d.ID, path: d.Path, line: d.Line, old: d.Old, who: "draft", body: d.Body})
@@ -234,8 +235,12 @@ func (p *commentsPanel) handOff(m textMsg, h app.Host) tea.Cmd {
 	case m.item.outdated:
 		// The code at this line number is not what the reviewer saw, so no
 		// code is sent: only where the comment was written.
+		from := "another commit"
+		if c := shortSHA(m.item.commit); c != "" {
+			from = "commit " + c
+		}
 		sel.Text = ""
-		sel.Note = "outdated comment: this is the line number in an earlier commit, not in the PR head; the code has changed since"
+		sel.Note = "outdated comment: the line number is in " + from + ", not in the PR checkout, whose code there differs"
 	}
 	if err := h.SendToAgent(sel, m.item.who+": "+m.item.body); err != nil {
 		p.err = "agent: " + err.Error()

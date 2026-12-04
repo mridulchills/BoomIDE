@@ -131,7 +131,7 @@ func newTestStore() (*store, *engine.FakePR, *time.Time) {
 		{ID: 5, Path: "a.go", Line: 0, Author: "zed", Body: "no line"},
 	}}
 	now := time.Unix(1000, 0)
-	s := newStore(api)
+	s := newStore(api, "")
 	s.now = func() time.Time { return now }
 	return s, api, &now
 }
@@ -259,6 +259,30 @@ func TestStoreRefreshesStaleCommentsInTheBackground(t *testing.T) {
 	time.Sleep(20 * time.Millisecond)
 	if calls() != n {
 		t.Error("only one refresh may run at a time")
+	}
+}
+
+func TestAtHead(t *testing.T) {
+	const head = "h1"
+	tests := []struct {
+		name string
+		in   engine.PRComment
+		line int
+		old  bool // outdated
+	}{
+		{"counted in the checkout", engine.PRComment{Line: 7, Commit: head, OriginalCommit: "h0", OriginalLine: 3}, 7, false},
+		{"written on the checkout, forge moved on", engine.PRComment{Line: 17, Commit: "h2", OriginalCommit: head, OriginalLine: 3}, 3, false},
+		{"forge outdated, written on the checkout", engine.PRComment{Line: 3, Outdated: true, Commit: "h2", OriginalCommit: head, OriginalLine: 3}, 3, false},
+		{"forge outdated but its old head is the checkout", engine.PRComment{Line: 3, Outdated: true, Commit: head, OriginalCommit: "h0", OriginalLine: 3}, 3, true},
+		{"written after a push", engine.PRComment{Line: 5, Commit: "h2", OriginalCommit: "h2", OriginalLine: 4}, 4, true},
+		{"forge gives no commits", engine.PRComment{Line: 5}, 5, false},
+		{"file comment", engine.PRComment{Commit: "h2", OriginalCommit: "h2"}, 0, false},
+	}
+	for _, tt := range tests {
+		got := atHead(tt.in, head)
+		if got.Line != tt.line || got.Outdated != tt.old {
+			t.Errorf("%s: line %d outdated %v, want %d %v", tt.name, got.Line, got.Outdated, tt.line, tt.old)
+		}
 	}
 }
 
@@ -632,7 +656,7 @@ func TestCommentsPanelDraftsAndNavigation(t *testing.T) {
 }
 
 func TestCommentsPanelScrollsLongLists(t *testing.T) {
-	a := &active{info: engine.PRInfo{Number: 1}, store: newStore(&engine.FakePR{})}
+	a := &active{info: engine.PRInfo{Number: 1}, store: newStore(&engine.FakePR{}, "")}
 	for i := 1; i <= 40; i++ {
 		a.store.posted = append(a.store.posted, engine.PRComment{ID: int64(i), Path: "f.go", Line: i, Author: "a", Body: fmt.Sprintf("comment %d", i)})
 	}
@@ -762,7 +786,7 @@ func BenchmarkStoreNotesFor(b *testing.B) {
 	for i := 0; i < 300; i++ {
 		api.Existing = append(api.Existing, engine.PRComment{ID: int64(i), Path: fmt.Sprintf("f%d.go", i%10), Line: i + 1, Author: "a", Body: "a comment worth reading\nover two lines"})
 	}
-	s := newStore(api)
+	s := newStore(api, "")
 	if err := s.load(context.Background()); err != nil {
 		b.Fatal(err)
 	}

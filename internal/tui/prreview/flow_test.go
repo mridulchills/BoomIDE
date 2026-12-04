@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"px0/internal/tui/engine"
 	"px0/internal/tui/keymap"
@@ -469,7 +470,64 @@ func TestFixSendsTheCommentToTheAgent(t *testing.T) {
 }
 
 // wantContext is what the agent is told about pull request 7 in newWorld.
-const wantContext = "PR #7 (add-a -> main, head abcdef1)\nPaths below are relative to the PR checkout: /tmp/px0-pr-7"
+const wantContext = "PR #7 (add-a -> main, head abcdef1)\n" +
+	"Paths below are relative to the PR checkout /tmp/px0-pr-7, a temporary read-only reference that px0 deletes when it leaves the PR\n" +
+	"Make any fix on the head branch add-a in your own checkout"
+
+// After the author pushes, GitHub counts lines in the new head, but the
+// checkout stays at the head it was opened at. The 60-second comment refresh
+// must keep each line counted in the checkout's commit, or mark the comment
+// outdated, never move it to a line of the new head.
+func TestCommentRefreshAfterAPushKeepsTheCheckoutsLines(t *testing.T) {
+	const head, pushed = "abcdef1234567890", "fedcba9876543210"
+	w := newWorld()
+	w.prAPI.Existing = []engine.PRComment{
+		{ID: 5, Path: "a.go", Line: 2, Commit: head, OriginalCommit: head, OriginalLine: 2, Author: "bob", Body: "why not return an error?"},
+	}
+	h := newHarness(t, w)
+	h.openPR()
+	h.wantScreen("▌ why not return an error?")
+
+	// The push adds 10 lines above bob's line; ann comments on the new head.
+	w.prAPI.Existing = []engine.PRComment{
+		{ID: 5, Path: "a.go", Line: 12, Commit: pushed, OriginalCommit: head, OriginalLine: 2, Author: "bob", Body: "why not return an error?"},
+		{ID: 6, Path: "a.go", Line: 3, Commit: pushed, OriginalCommit: pushed, OriginalLine: 3, Author: "ann", Body: "pushed line"},
+	}
+	st := h.rv.active().store
+	st.mu.Lock()
+	later := st.now().Add(commentTTL + time.Second)
+	st.now = func() time.Time { return later }
+	st.mu.Unlock()
+	ctx := context.Background()
+	if _, err := h.sw.Diff(ctx, "a.go", engine.Unstaged); err != nil { // starts the refresh
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for n, _ := st.counts(); n != 2 && time.Now().Before(deadline); n, _ = st.counts() {
+		time.Sleep(5 * time.Millisecond)
+	}
+	fd, err := h.sw.Diff(ctx, "a.go", engine.Unstaged)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(fd.Notes) != 1 || fd.Notes[0].Line != 2 || fd.Notes[0].Head != "@bob" {
+		t.Fatalf("notes after the refresh = %+v, want only bob's at line 2", fd.Notes)
+	}
+
+	h.key("f")
+	h.wantScreen("a.go:2", "a.go:3 (outdated)")
+	h.wantNoScreen("a.go:12")
+	h.key("enter")
+	want := selection.Selection{Path: "a.go", Side: selection.New, StartLine: 2, EndLine: 2, Text: "func A() {}", Context: wantContext}
+	if len(h.sink.sels) != 1 || h.sink.sels[0] != want {
+		t.Fatalf("bob's comment sent as %+v", h.sink.sels)
+	}
+	h.key("f", "j", "enter")
+	got := h.sink.sels[1]
+	if got.StartLine != 3 || got.Text != "" || !strings.Contains(got.Note, "outdated") || !strings.Contains(got.Note, "fedcba9") {
+		t.Errorf("ann's comment on the pushed head sent as %+v, want line 3 of fedcba9 and no code", got)
+	}
+}
 
 func TestFixOfOutdatedAndFileCommentsDoesNotClaimALine(t *testing.T) {
 	w := newWorld()

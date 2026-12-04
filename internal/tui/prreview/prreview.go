@@ -171,24 +171,30 @@ func (s *contextSink) Send(sel selection.Selection, comment string) error {
 }
 
 // prContext says which pull request, branches and commit a path belongs to,
-// and where that version is checked out.
+// where that version is checked out, and where a fix goes: px0's checkout is
+// removed when it leaves the pull request, so work done there is lost.
 func prContext(a *active) string {
 	in := a.info
-	head := in.HeadSHA
-	if len(head) > 7 {
-		head = head[:7]
-	}
 	line := fmt.Sprintf("PR #%d (%s -> %s", in.Number, in.Head, in.Base)
-	if head != "" {
+	if head := shortSHA(in.HeadSHA); head != "" {
 		line += ", head " + head
 	}
 	line += ")"
 	if a.sess.Root != "" {
-		line += "\nPaths below are relative to the PR checkout: " + a.sess.Root
+		line += "\nPaths below are relative to the PR checkout " + a.sess.Root +
+			", a temporary read-only reference that px0 deletes when it leaves the PR"
 	} else {
 		line += "\nPaths below are in the PR's head version, which may differ from the local checkout"
 	}
-	return line
+	return line + "\nMake any fix on the head branch " + in.Head + " in your own checkout"
+}
+
+// shortSHA abbreviates a commit to the 7 characters git shows.
+func shortSHA(sha string) string {
+	if len(sha) > 7 {
+		return sha[:7]
+	}
+	return sha
 }
 
 // Active returns the pull request under review, if any.
@@ -225,7 +231,7 @@ func (r *Reviewer) Open(ctx context.Context, url string, progress func(string)) 
 	if err != nil {
 		return fail(err)
 	}
-	a := &active{info: info, sess: sess, store: newStore(sess.API)}
+	a := &active{info: info, sess: sess, store: newStore(sess.API, info.HeadSHA)}
 	if f, err := sess.API.Forge(ctx); err == nil {
 		a.forge = f
 	}

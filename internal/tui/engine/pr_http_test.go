@@ -34,7 +34,7 @@ func TestPRHTTPReads(t *testing.T) {
 	mux.HandleFunc("/api/pr/existing-comments", func(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprint(w, `{"issueComments":[{"id":1,"body":"top"}],"reviewComments":[
 			{"id":5,"path":"a.go","line":3,"side":"RIGHT","author":"bob","body":"hm","url":"u5"},
-			{"id":6,"path":"a.go","line":2,"side":"LEFT","inReplyTo":5,"outdated":true,"author":"ann","body":"re"}]}`)
+			{"id":6,"path":"a.go","line":2,"side":"LEFT","inReplyTo":5,"outdated":true,"commitId":"c2","originalCommitId":"c1","originalLine":4,"author":"ann","body":"re"}]}`)
 	})
 	mux.HandleFunc("/api/pr/comments", func(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprint(w, `{"comments":[{"id":9,"path":"b.go","line":4,"side":"LEFT","body":"draft"}]}`)
@@ -70,6 +70,9 @@ func TestPRHTTPReads(t *testing.T) {
 	}
 	if !cs[1].Old || cs[1].ReplyTo != 5 || !cs[1].Outdated || cs[0].Outdated {
 		t.Errorf("comment 1 = %+v, want old side reply to 5", cs[1])
+	}
+	if cs[1].Commit != "c2" || cs[1].OriginalCommit != "c1" || cs[1].OriginalLine != 4 {
+		t.Errorf("comment 1 commits = %+v, want c2, c1 and original line 4", cs[1])
 	}
 	ds, err := c.Drafts(ctx)
 	if err != nil || len(ds) != 1 || ds[0] != (PRDraft{9, "b.go", 4, true, "draft"}) {

@@ -62,10 +62,16 @@ type PRComment struct {
 	// Outdated: the line was changed after the comment was written, so Line
 	// is its number in the commit the comment was made on, not in the head.
 	Outdated bool
-	ReplyTo  int64
-	Author   string
-	Body     string
-	URL      string
+	// Commit is the commit the forge counts a non-outdated Line in;
+	// OriginalCommit and OriginalLine are where the comment was written.
+	// All are empty when the forge does not say.
+	Commit         string
+	OriginalCommit string
+	OriginalLine   int
+	ReplyTo        int64
+	Author         string
+	Body           string
+	URL            string
 }
 
 // PRDraft is a review comment that has not been submitted yet. The engine

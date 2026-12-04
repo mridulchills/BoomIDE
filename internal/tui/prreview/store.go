@@ -27,7 +27,10 @@ const (
 // Diff reads happen every second or so, so they are answered from here.
 type store struct {
 	api engine.PRAPI
-	now func() time.Time
+	// head is the commit the pull request is checked out at: the diff, and
+	// so every line number shown or sent, belongs to it.
+	head string
+	now  func() time.Time
 
 	mu         sync.Mutex
 	posted     []engine.PRComment
@@ -36,7 +39,9 @@ type store struct {
 	refreshing bool
 }
 
-func newStore(api engine.PRAPI) *store { return &store{api: api, now: time.Now} }
+func newStore(api engine.PRAPI, head string) *store {
+	return &store{api: api, head: head, now: time.Now}
+}
 
 // load reads the posted comments and the drafts. A failure to read posted
 // comments is returned, but the drafts are loaded regardless.
@@ -60,9 +65,32 @@ func (s *store) refreshComments(ctx context.Context) error {
 	defer s.mu.Unlock()
 	s.fetched = s.now() // an error is not retried on every redraw either
 	if err == nil {
+		for i := range posted {
+			posted[i] = atHead(posted[i], s.head)
+		}
 		s.posted = posted
 	}
 	return err
+}
+
+// atHead re-decides where a posted comment is for the checkout at head. The
+// forge counts a comment's line in its own newest head, which moves with every
+// push while the checkout stays where it was opened; a line is kept only when
+// it is counted in head, and otherwise the comment is outdated here, at the
+// line where it was written. A comment the forge gives no commits for is kept
+// as the forge says.
+func atHead(c engine.PRComment, head string) engine.PRComment {
+	if c.Line <= 0 || c.Commit == "" && c.OriginalCommit == "" {
+		return c
+	}
+	switch {
+	case !c.Outdated && c.Commit == head:
+	case c.OriginalCommit == head:
+		c.Line, c.Commit, c.Outdated = c.OriginalLine, c.OriginalCommit, false
+	default:
+		c.Line, c.Commit, c.Outdated = c.OriginalLine, c.OriginalCommit, true
+	}
+	return c
 }
 
 // maybeRefresh starts a background refresh when the posted comments are
@@ -149,8 +177,8 @@ func (s *store) notesFor(path string) []engine.Note {
 	defer s.mu.Unlock()
 	var notes []engine.Note
 	for _, c := range s.posted {
-		// An outdated comment's line number is from an earlier commit, so
-		// it has no place in the current diff: the comments panel lists it.
+		// An outdated comment's line number is from another commit, so it
+		// has no place in this diff: the comments panel lists it.
 		if c.Path == path && c.Line > 0 && !c.Outdated {
 			head := "@" + c.Author
 			if c.ReplyTo != 0 {

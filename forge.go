@@ -62,12 +62,18 @@ type PRComment struct {
 	// Outdated marks a review comment whose line no longer exists in the
 	// pull request's current diff. Line then holds the line number in the
 	// commit the comment was written on, not in the head.
-	Outdated  bool   `json:"outdated,omitempty"`
-	Author    string `json:"author"`
-	AvatarURL string `json:"avatarUrl,omitempty"`
-	Body      string `json:"body"`
-	CreatedAt string `json:"createdAt"`
-	URL       string `json:"url"`
+	Outdated bool `json:"outdated,omitempty"`
+	// CommitID is the commit the forge counts a non-outdated Line in (its
+	// newest head, which moves with every push); OriginalCommitID and
+	// OriginalLine are where the comment was written. GitHub only.
+	CommitID         string `json:"commitId,omitempty"`
+	OriginalCommitID string `json:"originalCommitId,omitempty"`
+	OriginalLine     int    `json:"originalLine,omitempty"`
+	Author           string `json:"author"`
+	AvatarURL        string `json:"avatarUrl,omitempty"`
+	Body             string `json:"body"`
+	CreatedAt        string `json:"createdAt"`
+	URL              string `json:"url"`
 }
 
 // Merge methods, named for what lands on the base branch rather than for any
@@ -736,16 +742,18 @@ func (c ghIssueComment) toPRComment() PRComment {
 }
 
 type ghReviewComment struct {
-	ID           int64  `json:"id"`
-	Body         string `json:"body"`
-	Path         string `json:"path"`
-	Line         int    `json:"line"`
-	OriginalLine int    `json:"original_line"`
-	Side         string `json:"side"`
-	InReplyToID  int64  `json:"in_reply_to_id"`
-	CreatedAt    string `json:"created_at"`
-	HTMLURL      string `json:"html_url"`
-	User         ghUser `json:"user"`
+	ID               int64  `json:"id"`
+	Body             string `json:"body"`
+	Path             string `json:"path"`
+	Line             int    `json:"line"`
+	OriginalLine     int    `json:"original_line"`
+	CommitID         string `json:"commit_id"`
+	OriginalCommitID string `json:"original_commit_id"`
+	Side             string `json:"side"`
+	InReplyToID      int64  `json:"in_reply_to_id"`
+	CreatedAt        string `json:"created_at"`
+	HTMLURL          string `json:"html_url"`
+	User             ghUser `json:"user"`
 }
 
 func (c ghReviewComment) toPRComment() PRComment {
@@ -758,6 +766,7 @@ func (c ghReviewComment) toPRComment() PRComment {
 	}
 	return PRComment{
 		ID: c.ID, Kind: "review", Path: c.Path, Line: line, Side: c.Side, InReplyTo: c.InReplyToID, Outdated: outdated,
+		CommitID: c.CommitID, OriginalCommitID: c.OriginalCommitID, OriginalLine: c.OriginalLine,
 		Author: c.User.Login, AvatarURL: c.User.AvatarURL, Body: c.Body, CreatedAt: c.CreatedAt, URL: c.HTMLURL,
 	}
 }

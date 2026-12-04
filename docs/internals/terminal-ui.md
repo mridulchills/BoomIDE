@@ -246,16 +246,26 @@ How it fits together:
   every message to the agent (`a` and `f`) starts with
   `PR #N (head -> base, head <short sha>)` and the path of the pull request's
   checkout, which the paths below it are relative to
-  (`prreview.Session.Root`). `Reviewer.Extend` adds this by wrapping the app's
-  sink (`Selection.Context`); outside a pull request nothing is added.
-- **Outdated and file-level comments.** GitHub returns `line: null` for a
-  comment whose line was changed by a later push. The engine keeps `line` as the
-  commit-time line (existing field, unchanged) and adds `outdated: true` to
-  `/api/pr/existing-comments`. The TUI does not draw an outdated comment in the
-  diff (its line number belongs to an older commit); `C` lists it as
-  `path:N (outdated)`, and `f` sends that location with an "outdated comment"
-  note and no code. A comment on a whole file is listed as `path (file)` and sent
-  as the path alone (`Selection.FileOnly`), never as `path:0`.
+  (`prreview.Session.Root`). It also says that checkout is a temporary
+  read-only reference px0 deletes when it leaves the pull request, and that a
+  fix belongs on the head branch in the agent's own checkout.
+  `Reviewer.Extend` adds this by wrapping the app's sink (`Selection.Context`);
+  outside a pull request nothing is added.
+- **Outdated and file-level comments.** GitHub counts a comment's `line` in its
+  newest head (`commit_id`), which moves with every push, and returns
+  `line: null` once a push changed the line; `original_line` is counted in the
+  commit the comment was written on (`original_commit_id`). The engine keeps
+  `line` as before (falling back to `original_line`), adds `outdated: true` for
+  `line: null`, and adds `commitId`, `originalCommitId` and `originalLine` to
+  `/api/pr/existing-comments`. The TUI's checkout stays at the head it was opened
+  at, so on every read of the comments (on open, then every 60 seconds) the
+  store re-decides each one against that head (`atHead`): the line is kept only
+  when it is counted in the checkout's commit, else the comment is outdated for
+  this checkout, at its original line. The TUI does not draw an outdated comment
+  in the diff; `C` lists it as `path:N (outdated)`, and `f` sends that location
+  with an "outdated comment" note naming the commit the line is in, and no
+  code. A comment on a whole file is listed as `path (file)` and sent as the
+  path alone (`Selection.FileOnly`), never as `path:0`.
 
 Keys: `R` list (any view), `c` comment on the selection (diff), `C` comments
 and drafts, `A` approve, `X` request changes, `M` merge, `f` fix with agent.
