@@ -3,13 +3,16 @@
 `px0 tui [directory | pr-url]` reviews a repository's changes, or a GitHub pull
 request, inside a terminal pane instead of a browser window: a changed-files
 list on the left, a color-coded diff on the right. It is built for reading what
-a coding agent changed and moving around the code; it never edits files.
+a coding agent changed and moving around the code; it never edits file contents
+itself. Its only writes are the git actions the reviewer triggers (stage,
+unstage, commit, push, pull), all done by the engine.
 
 The terminal UI is a client of the same engine the browser UI uses. It lives
-entirely under `internal/tui/` plus three small command files (`tui_cmd.go`,
-`herdr_cmd.go`, and `tui_pr.go` for pull request review) and short `tui` and
-`herdr` dispatches in `main.go`. Nothing under `web/` is touched, so syncing
-from upstream stays conflict-free.
+entirely under `internal/tui/` plus five small root files (`tui_cmd.go` and
+`herdr_cmd.go` for the commands, `tui_pr.go` for pull request review, and
+`tui_api.go` and `tui_commit.go` for the TUI's git endpoints) and short `tui`
+and `herdr` dispatches in `main.go`. Nothing under `web/` or `server.go` is
+touched, so syncing from upstream stays conflict-free.
 
 ## How it reaches the engine
 
@@ -170,8 +173,9 @@ Later features add to the UI without editing core views:
   commit and branch views reuse the diff view) and `Reload`.
 - **Callback.** An async command returns `app.Callback(func(Host) tea.Cmd)`
   to apply its result on the app's own goroutine.
-- **Engine.** Everything the UI reads comes through `engine.Client`, so a
-  different backend (or a fake) is a drop-in.
+- **Engine.** Everything the UI reads comes through `engine.Client` and every
+  git action through `engine.Git`, so a different backend (or a fake) is a
+  drop-in.
 
 ## herdr integration
 
@@ -354,9 +358,9 @@ paste (the missing-token step is shown instead).
 ## Testing
 
 Unit tests use `engine.Fake`; `engine`'s HTTP client is tested against
-`httptest` servers, and `tui_cmd_test.go` and `tui_git_test.go` run the real engine on temporary git
-repositories (with bare remotes for push and pull) through the same HTTP client
-the command uses. `engine.GitFake` and the app harness drive the git actions in
-`gitactions` tests. The app tests
-drive the model with real key and mouse messages through a small harness that
-runs commands the way Bubble Tea does.
+`httptest` servers, and `tui_cmd_test.go` and `tui_git_test.go` run the real
+engine on temporary git repositories (with bare remotes for push and pull)
+through the same HTTP client the command uses. `engine.GitFake` and the app
+harness drive the git actions in `gitactions` tests. The app tests drive the
+model with real key and mouse messages through a small harness that runs
+commands the way Bubble Tea does.
