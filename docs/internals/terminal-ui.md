@@ -119,7 +119,15 @@ Later features add to the UI without editing core views:
 key = "cmd+e"
 type = "shell"
 command = "px0 herdr toggle"
+
+[ui.toast]
+delivery = "herdr"
 ```
+
+The `[ui.toast]` setting makes herdr show the toggle's failure notifications
+on screen. In herdr 0.9 the default is `delivery = "off"`, and then herdr shows
+no notification. The toggle writes the error to stderr and exits with status 1
+with either setting.
 
 herdr gives a shell key command `HERDR_ACTIVE_PANE_ID`, `HERDR_ACTIVE_TAB_ID`,
 `HERDR_ACTIVE_PANE_CWD` and `HERDR_BIN_PATH`; the toggle reads them (and
@@ -139,7 +147,7 @@ until the layout changes: for example, Cmd+E in a third pane that is not next
 to px0, or after the origin pane is split so that another pane sits between
 them. Then the toggle fails and leaves focus where it is. A key command's
 output is not shown, so the toggle shows every failure as a herdr
-notification.
+notification (visible only with the `[ui.toast]` setting above).
 
 When px0 exits (`q`) its shell exits and herdr closes the pane; herdr moves
 focus back to a neighbor. If px0 fails, the pane stays until Enter so the error
