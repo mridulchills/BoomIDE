@@ -37,9 +37,19 @@ func newGitEnv(t *testing.T) *gitEnv {
 	e := &gitEnv{t: t, dir: dir}
 	e.git = func(args ...string) string {
 		t.Helper()
-		cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
-		cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
-		out, err := cmd.CombinedOutput()
+		var out []byte
+		var err error
+		// The engine refreshes status in the background and briefly holds
+		// index.lock; retry instead of racing it.
+		for try := 0; try < 50; try++ {
+			cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
+			cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
+			out, err = cmd.CombinedOutput()
+			if err == nil || !strings.Contains(string(out), "index.lock") {
+				break
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
 		if err != nil {
 			t.Fatalf("git %v: %v\n%s", args, err, out)
 		}

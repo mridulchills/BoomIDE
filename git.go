@@ -97,7 +97,10 @@ func gitCmd(root string, args ...string) *exec.Cmd {
 }
 
 func gitCmdFor(info gitInfo, dir string, args ...string) *exec.Cmd {
-	full := make([]string, 0, len(args)+4)
+	full := make([]string, 0, len(args)+5)
+	// Background status refreshes must not take index.lock, or a concurrent
+	// add/commit fails with "Unable to create index.lock".
+	full = append(full, "--no-optional-locks")
 	if info.safeDir {
 		full = append(full, "-c", "safe.directory=*")
 	}
@@ -118,6 +121,11 @@ func gitStatus(root string) map[string]string {
 // outside root's subtree (root may be a subdirectory of the repo).
 func repoRelKey(info gitInfo, root string) func(string) (string, bool) {
 	prefix := ""
+	// git reports the toplevel with symlinks resolved (macOS /var -> /private/var),
+	// so resolve root too before comparing.
+	if resolved, err := filepath.EvalSymlinks(root); err == nil {
+		root = resolved
+	}
 	if rel, err := filepath.Rel(info.toplevel, root); err == nil && rel != "." {
 		prefix = filepath.ToSlash(rel) + "/"
 	}
