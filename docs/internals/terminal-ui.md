@@ -92,10 +92,12 @@ Each package has a small surface and tests plus a benchmark (`make verify`).
     Each key press starts a new engine call off the update loop and cancels the
     previous one; answers for an older query are dropped, so typing never waits.
     While the engine is still indexing, the finder asks again every 500 ms
-    until the engine is ready, so new files appear without a key press.
-    Arrows or `ctrl+n`/`ctrl+p` move, `enter` opens the file in the viewer,
-    `esc` closes. Plain letters always type; `tab` moves focus to the results,
-    where `j`/`k`/`g`/`G` move and `/` or `i` returns to the query.
+    until the engine is ready, so new files appear without a key press; such a
+    refresh keeps the cursor on the file it was on, while the answer to an
+    edited query starts at the top match. Arrows or `ctrl+n`/`ctrl+p` move,
+    `enter` opens the file in the viewer, `esc` closes. Plain letters always
+    type; `tab` moves focus to the results, where `j`/`k`/`g`/`G` move and `/`
+    or `i` returns to the query.
   - *Workspace search.* `/api/search` results grouped by file, each match with
     its line number and the matched text highlighted. Typing waits 150 ms before
     searching; `alt+r`, `alt+c`, `alt+w` toggle regex, case and whole word.
@@ -267,7 +269,10 @@ How it fits together:
   branch) and serves it with the same in-process engine the browser uses, so
   the diff is the merge-base diff px0 already computes.
   `engine.Switch` swaps the app's client to it and back (`Leave`, or the first
-  row of the `R` list), and closes the old engine.
+  row of the `R` list), and closes the old engine. Code navigation reads
+  through the same `Switch` (it forwards `engine.Navigator` to the current
+  engine), so while a pull request is open the finder, search, viewer and `e`
+  read its checkout; the editor's root is asked for on every use.
 - **`engine.PRAPI`** (`pr.go`, `pr_http.go`, `pr_fake.go`) is its own interface,
   not part of `engine.Client`. It reuses px0's existing endpoints:
   `/api/pr/meta`, `/api/meta` (forge block), `/api/pr/existing-comments`,

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -142,5 +143,130 @@ func TestTUISearchHitLineMatchesFileLine(t *testing.T) {
 	}
 	if !strings.Contains(lines[0], "<i class=") {
 		t.Errorf("a line before the carriage return lost its colors: %q", lines[0])
+	}
+}
+
+// TestTUINavigationFollowsThePullRequestEngine checks the routing `px0 tui`
+// relies on for navigation during a pull request review: nav reads through
+// the same engine.Switch the reviewer swaps, so once a pull request engine is
+// swapped in, find, search, file reads and the editor's root come from the
+// pull request checkout, and swapping back returns them to the workspace.
+// Both engines are real in-process engines; the pull request one is served
+// exactly as tuiPROpener serves a checkout (serveTUIEngine with a prSession).
+func TestTUINavigationFollowsThePullRequestEngine(t *testing.T) {
+	local := tuiRepo(t)
+	if err := os.WriteFile(filepath.Join(local, "localonly.go"), []byte("package main\n\nvar localNeedle = 1\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	prRoot, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	git := func(args ...string) string {
+		t.Helper()
+		out, err := exec.Command("git", append([]string{"-C", prRoot, "-c", "user.email=t@t", "-c", "user.name=t", "-c", "commit.gpgsign=false"}, args...)...).CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	git("init", "-q")
+	if err := os.WriteFile(filepath.Join(prRoot, "base.go"), []byte("package main\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	git("add", "-A")
+	git("commit", "-q", "-m", "base")
+	mergeBase := git("rev-parse", "HEAD")
+	if err := os.WriteFile(filepath.Join(prRoot, "prfile.go"), []byte("package main\n\n// pull request change\nvar prNeedle = 2\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	git("add", "-A")
+	git("commit", "-q", "-m", "pr change")
+	pr := &prSession{
+		target:   PRTarget{Owner: "o", Repo: "r", Number: 7},
+		meta:     PRMeta{Number: 7, BaseRef: "main", HeadRef: "feature", HeadSHA: git("rev-parse", "HEAD")},
+		diffBase: mergeBase,
+		worktree: prRoot,
+	}
+
+	localBase, stopLocal, err := startTUIEngine(local)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stopLocal()
+	prBase, stopPR, err := serveTUIEngine(pr.Root(), pr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stopPR()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	// findReady asks until the current engine has finished indexing.
+	findReady := func(c engine.Navigator, q string) engine.FindResponse {
+		t.Helper()
+		for {
+			r, err := c.Find(ctx, q, 20)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !r.Indexing {
+				return r
+			}
+			if ctx.Err() != nil {
+				t.Fatal("index never became ready")
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+	}
+	paths := func(r engine.FindResponse) []string {
+		var out []string
+		for _, f := range r.Results {
+			out = append(out, f.Path)
+		}
+		return out
+	}
+
+	sw := engine.NewSwitch(engine.NewHTTP(localBase, nil))
+	if got := paths(findReady(sw, "localonly")); len(got) != 1 || got[0] != "localonly.go" {
+		t.Fatalf("local find = %v", got)
+	}
+	if m, err := sw.Meta(ctx); err != nil || m.Root != local {
+		t.Fatalf("local root = %q, %v; want %q", m.Root, err, local)
+	}
+
+	// What prreview does when a pull request opens.
+	sw.Swap(engine.NewHTTP(prBase, nil))
+	if got := paths(findReady(sw, "prfile")); len(got) != 1 || got[0] != "prfile.go" {
+		t.Errorf("find during the pull request = %v, want prfile.go", got)
+	}
+	if got := paths(findReady(sw, "localonly")); len(got) != 0 {
+		t.Errorf("find during the pull request still lists workspace files: %v", got)
+	}
+	res, err := sw.Search(ctx, engine.SearchOpts{Query: "prNeedle"})
+	if err != nil || res.Total != 1 || res.Files[0].Path != "prfile.go" || res.Files[0].Hits[0].Line != 4 {
+		t.Errorf("search during the pull request = %+v, %v", res, err)
+	}
+	if res, err := sw.Search(ctx, engine.SearchOpts{Query: "localNeedle"}); err != nil || res.Total != 0 {
+		t.Errorf("search during the pull request found workspace text: %+v, %v", res, err)
+	}
+	if chunk, err := sw.File(ctx, "prfile.go", 0, 100); err != nil || chunk.Total != 5 {
+		t.Errorf("file during the pull request = %+v, %v", chunk, err)
+	}
+	if _, err := sw.File(ctx, "localonly.go", 0, 100); err == nil {
+		t.Error("a workspace-only file should not be readable during the pull request")
+	}
+	if m, err := sw.Meta(ctx); err != nil || m.Root != prRoot {
+		t.Errorf("editor root during the pull request = %q, %v; want %q", m.Root, err, prRoot)
+	}
+
+	// Closing the pull request swaps the workspace back in.
+	sw.Swap(engine.NewHTTP(localBase, nil))
+	if got := paths(findReady(sw, "localonly")); len(got) != 1 || got[0] != "localonly.go" {
+		t.Errorf("find after the pull request closed = %v", got)
+	}
+	if m, err := sw.Meta(ctx); err != nil || m.Root != local {
+		t.Errorf("root after the pull request closed = %q, %v; want %q", m.Root, err, local)
 	}
 }

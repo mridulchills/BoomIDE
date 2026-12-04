@@ -111,7 +111,9 @@ func (f *finder) Update(msg tea.Msg, h app.Host) tea.Cmd {
 			return nil
 		}
 		// A refresh can insert better matches above the selected row; keep the
-		// cursor on the file the reviewer chose, not on the same index.
+		// cursor on the file the reviewer chose, not on the same index. Only a
+		// refresh (an ask that query did not start) does this: the answer to an
+		// edited query starts at the top, as the list reset left it.
 		prev := ""
 		if msg.seq != f.queried && f.list.cur >= 0 && f.list.cur < len(f.res) {
 			prev = f.res[f.list.cur].Path
