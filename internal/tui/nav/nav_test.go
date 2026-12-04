@@ -213,6 +213,23 @@ func TestFinderRefreshesWhileIndexing(t *testing.T) {
 	h.press("esc")
 	h.waitFor("1 of 2 shown")
 	h.mustNot("still indexing")
+
+	// Enter while the query is on its way and its answer, still indexing, is
+	// empty: nothing opens, and the panel keeps asking until the index is ready.
+	h.press("esc")
+	h.files.Files = map[string][]string{"docs/guide.md": all["docs/guide.md"]}
+	h.files.Indexing = true
+	h.press("cmd+p")
+	for _, k := range []string{"r", "e", "a", "d", "m", "e", "enter"} {
+		h.send(keyMsg(k))
+	}
+	h.waitFor("indexing the workspace")
+	h.settle()
+	h.files.Files, h.files.Indexing = all, false
+	h.waitFor("1 of 1 shown")
+	h.must("README.md")
+	h.must("❯ readme")
+	h.mustNot("lines")
 }
 
 func TestFinderMouse(t *testing.T) {
