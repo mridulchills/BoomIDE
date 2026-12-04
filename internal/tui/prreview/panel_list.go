@@ -58,7 +58,7 @@ type progressText struct {
 	s  string
 }
 
-func (p *progressText) set(s string) { p.mu.Lock(); p.s = s; p.mu.Unlock() }
+func (p *progressText) set(s string) { p.mu.Lock(); p.s = engine.StripControl(s); p.mu.Unlock() }
 func (p *progressText) get() string  { p.mu.Lock(); defer p.mu.Unlock(); return p.s }
 
 func (*listPanel) ID() string { return panelList }
@@ -122,7 +122,7 @@ func (p *listPanel) Update(msg tea.Msg, h app.Host) tea.Cmd {
 		}
 		p.opening, p.cancel = "", nil
 		if m.err != nil {
-			p.err = m.err.Error()
+			p.err = engine.StripControl(m.err.Error())
 			return nil
 		}
 		h.ClosePanel()
@@ -162,6 +162,9 @@ func (p *listPanel) key(k tea.KeyPressMsg, h app.Host) tea.Cmd {
 
 // choose acts on the row under the cursor.
 func (p *listPanel) choose(h app.Host) tea.Cmd {
+	if p.loading {
+		return nil
+	}
 	i := p.cursor
 	if p.leaving() {
 		if i == 0 {

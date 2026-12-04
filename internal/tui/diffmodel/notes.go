@@ -60,10 +60,10 @@ func (idx noteIndex) take(line int, old bool) []noteRow {
 // line, in both views. A note whose line is not part of the diff is not
 // shown. The cost is one pass over the rows, however many notes there are.
 func (m *Model) attachNotes(notes []engine.Note) {
-	if len(indexNotes(notes)) == 0 {
+	idx := indexNotes(notes)
+	if len(idx) == 0 {
 		return
 	}
-	idx := indexNotes(notes)
 	side := make([]SideRow, 0, len(m.Side))
 	for _, r := range m.Side {
 		side = append(side, r)

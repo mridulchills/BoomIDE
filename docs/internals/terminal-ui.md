@@ -243,11 +243,18 @@ Keys: `R` list (any view), `c` comment on the selection (diff), `C` comments
 and drafts, `A` approve, `X` request changes, `M` merge, `f` fix with agent.
 They are registered through the keymap, so `?` lists them.
 
-One endpoint was added: `GET /api/tui/pr/list` (`tui_pr.go`, registered by one
-line in `server.go`). px0 has no endpoint that lists a repository's open pull
-requests with review state; the browser never needed one. It is a GraphQL query
-using the same token and the same `localPost`/Origin protections as other
-endpoints.
+One endpoint was added: `GET /api/tui/pr/list` (`tui_pr.go`). px0 has no
+endpoint that lists a repository's open pull requests with review state; the
+browser never needed one. It is a GraphQL query using the same token as the
+other pull request endpoints. Only the terminal UI's own engine serves it:
+`serveTUIEngine` registers it on the loopback, ephemeral-port server it starts,
+so the browser and workbench servers never expose it and `server.go` is
+unchanged. Like the other read-only endpoints it has no Origin check.
+
+Text that comes from the forge (titles, authors, branch names, comment bodies,
+merge defaults, error messages, open progress) has its control characters
+removed before the UI draws it (`engine.StripControl`), so a pull request
+title cannot retitle the terminal or write its clipboard.
 
 Known limits: a range comment anchors on its last line; comment text wraps at
 100 columns; the AI merge-message endpoint is not used; there is no in-UI token

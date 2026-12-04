@@ -5,6 +5,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
+	"strings"
 	"testing"
 	"time"
 
@@ -141,6 +143,25 @@ func TestStartTUIEngineStops(t *testing.T) {
 	stop()
 	if _, err := c.Meta(context.Background()); err == nil {
 		t.Error("engine still answering after stop")
+	}
+}
+
+func TestStartTUIEngineStopEndsItsGitWatcher(t *testing.T) {
+	watchers := func() int {
+		buf := make([]byte, 1<<22)
+		return strings.Count(string(buf[:runtime.Stack(buf, true)]), "(*GitWatcher).loop(")
+	}
+	before := watchers()
+	_, stop, err := startTUIEngine(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	stop()
+	for deadline := time.Now().Add(5 * time.Second); watchers() > before; {
+		if time.Now().After(deadline) {
+			t.Fatalf("git watchers = %d after stop, want at most %d", watchers(), before)
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
 }
 

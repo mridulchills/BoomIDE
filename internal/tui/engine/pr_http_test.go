@@ -203,6 +203,66 @@ func TestPRHTTPErrors(t *testing.T) {
 	}
 }
 
+func TestPRHTTPStripsForgeControlCharacters(t *testing.T) {
+	// A title that ends the window-title sequence early and writes the
+	// clipboard, once with C0 controls and once with their C1 forms.
+	const evil = `fix\u0007\u001b]52;c;aGk=\u0007\u009d0;x\u009c`
+	const clean = "fix]52;c;aGk=0;x"
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/tui/pr/list", func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprintf(w, `{"prs":[{"number":7,"title":"%s","author":"%s","url":"%s","review":"%s"}]}`, evil, evil, evil, evil)
+	})
+	mux.HandleFunc("/api/pr/meta", func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprintf(w, `{"number":7,"title":"%s","author":"%s","base":"%s","head":"%s","diffBaseWarning":"%s"}`, evil, evil, evil, evil, evil)
+	})
+	mux.HandleFunc("/api/pr/existing-comments", func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprintf(w, `{"reviewComments":[{"id":5,"path":"%s","line":3,"author":"%s","body":"one\r\n%s\tend"}]}`, evil, evil, evil)
+	})
+	mux.HandleFunc("/api/pr/comments", func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprintf(w, `{"comments":[{"id":9,"path":"%s","line":4,"body":"%s"}]}`, evil, evil)
+	})
+	mux.HandleFunc("/api/pr/merge-status", func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprintf(w, `{"status":{"reason":"%s"},"base":"%s","defaults":{"squash":{"title":"%s","message":"%s"}}}`, evil, evil, evil, evil)
+	})
+	mux.HandleFunc("/api/pr/submit", func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusUnprocessableEntity)
+		fmt.Fprintf(w, `{"error":"%s"}`, evil)
+	})
+	mux.HandleFunc("/api/pr/merge", func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusBadGateway)
+		fmt.Fprint(w, "bad \x1b]0;t\x07 gateway")
+	})
+	c := prServer(t, mux)
+	ctx := context.Background()
+
+	list, err := c.List(ctx)
+	if err != nil || list.PRs[0] != (PRSummary{7, clean, clean, clean, false, clean}) {
+		t.Errorf("List = %+v, %v", list, err)
+	}
+	info, err := c.Info(ctx)
+	if err != nil || info != (PRInfo{Number: 7, Title: clean, Author: clean, Base: clean, Head: clean, Warning: clean}) {
+		t.Errorf("Info = %+v, %v", info, err)
+	}
+	cs, err := c.Comments(ctx)
+	if err != nil || cs[0] != (PRComment{ID: 5, Path: clean, Line: 3, Author: clean, Body: "one\n" + clean + "\tend"}) {
+		t.Errorf("Comments = %+v, %v", cs, err)
+	}
+	ds, err := c.Drafts(ctx)
+	if err != nil || ds[0] != (PRDraft{ID: 9, Path: clean, Line: 4, Body: clean}) {
+		t.Errorf("Drafts = %+v, %v", ds, err)
+	}
+	st, err := c.MergeStatus(ctx)
+	if err != nil || st.Reason != clean || st.Base != clean || st.Defaults["squash"] != (MergeText{clean, clean}) {
+		t.Errorf("MergeStatus = %+v, %v", st, err)
+	}
+	if err := c.Submit(ctx, VerdictComment, ""); err == nil || err.Error() != clean {
+		t.Errorf("Submit error = %q", err)
+	}
+	if err := c.Merge(ctx, "merge", MergeText{}); err == nil || err.Error() != "bad ]0;t gateway" {
+		t.Errorf("Merge error = %q", err)
+	}
+}
+
 func TestFakePR(t *testing.T) {
 	ctx := context.Background()
 	f := &FakePR{Summaries: []PRSummary{{Number: 1}}, More: true, PR: PRInfo{Number: 1}, ForgeInfo: PRForge{Label: "GitHub"},

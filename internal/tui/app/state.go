@@ -233,8 +233,7 @@ func (m *Model) scroll(delta int) {
 // it follows the row: deletions are old, everything else new.
 func (m *Model) sideAtCursor() selection.Side {
 	if m.effUni && m.cur != nil && m.cur.model != nil && m.dCursor < len(m.cur.model.Uni) {
-		r := m.cur.model.Uni[m.dCursor]
-		if r.Header == "" && r.NewLine == 0 {
+		if m.cur.model.Uni[m.dCursor].Kind == engine.Del {
 			return selection.Old
 		}
 		return selection.New

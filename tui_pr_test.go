@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -154,6 +155,16 @@ func TestTUIPRListEndpoint(t *testing.T) {
 	})
 	if list, err := api.List(ctx); err != nil || len(list.PRs) != 2 || !list.More {
 		t.Errorf("list with more pages = %+v %v", list, err)
+	}
+}
+
+func TestBrowserServerDoesNotListPullRequests(t *testing.T) {
+	s := NewServer(NewIndex(t.TempDir()), nil)
+	t.Cleanup(s.gitWatcher.Stop)
+	rec := httptest.NewRecorder()
+	s.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/tui/pr/list", nil))
+	if rec.Code != http.StatusNotFound {
+		t.Errorf("browser server answered /api/tui/pr/list with %d, want 404", rec.Code)
 	}
 }
 

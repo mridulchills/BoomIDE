@@ -111,6 +111,7 @@ func serveTUIEngine(root string, pr *prSession) (baseURL string, stop func(), er
 	}
 	ix := NewIndex(root)
 	pxSrv := NewServer(ix, nil)
+	pxSrv.registerTUIRoutes()
 	if pr != nil {
 		pxSrv.SetPR(pr)
 	}
@@ -125,6 +126,7 @@ func serveTUIEngine(root string, pr *prSession) (baseURL string, stop func(), er
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		defer cancel()
 		_ = srv.Shutdown(ctx)
+		pxSrv.gitWatcher.Stop()
 	}
 	return "http://" + addr, stop, nil
 }

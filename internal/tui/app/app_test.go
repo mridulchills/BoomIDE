@@ -562,6 +562,27 @@ func TestKeyboardSelection(t *testing.T) {
 	}
 }
 
+func TestUnifiedNoteRowSelectsTheNewSide(t *testing.T) {
+	f := fixture()
+	d := goDiff("a.go")
+	d.Notes = []engine.Note{{Line: 3, Head: "@ann why?"}}
+	f.Set(engine.Key{Path: "a.go", Group: engine.Staged}, d)
+	h := newHarness(t, f, Config{})
+	h.start(140, 24)
+	h.key("v")
+	h.key("tab")
+	h.send(keyMsg("g"))
+	// unified rows: 0 hunk, 1 ctx(1), 2 del(old 2), 3 add(new 2), 4 add(new 3), 5 note, 6 ctx(old 3, new 4)
+	for range 5 {
+		h.send(keyMsg("j"))
+	}
+	h.key("V")
+	h.send(keyMsg("j"))
+	if s := h.m.Selection(); s.Side != selection.New || s.StartLine != 4 || s.EndLine != 4 {
+		t.Fatalf("selection from a note row = %+v, want new line 4", s)
+	}
+}
+
 func TestLiveRefresh(t *testing.T) {
 	f := fixture()
 	h := newHarness(t, f, Config{})

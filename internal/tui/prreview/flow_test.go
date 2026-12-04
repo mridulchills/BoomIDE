@@ -120,6 +120,36 @@ func TestListErrorsShowTheStep(t *testing.T) {
 	h3.wantScreen("no pull request source")
 }
 
+func TestOpenerTextCannotDriveTheTerminal(t *testing.T) {
+	w := newWorld()
+	w.opener.err = errors.New("git clone PR head: remote: \x1b]52;c;aGk=\x07denied\u009d0;x\u009c")
+	h := newHarness(t, w)
+	h.key("R", "enter")
+	h.wantScreen("remote: ]52;c;aGk=denied0;x")
+	if raw := h.m.View().Content; strings.Contains(raw, "\x1b]") || strings.Contains(raw, "\x07") || strings.ContainsRune(raw, 0x9d) {
+		t.Errorf("open error reached the terminal with its control characters: %q", raw)
+	}
+
+	h.rvProgress("Cloning \x1b]0;pwned\x07 head")
+	if got := h.rv.list.progress.get(); got != "Cloning ]0;pwned head" {
+		t.Errorf("progress = %q", got)
+	}
+}
+
+func TestEnterWhileTheListLoadsDoesNotLeave(t *testing.T) {
+	w := newWorld()
+	h := newHarness(t, w)
+	h.openPR()
+
+	h.send(keyMsg("R"))
+	h.send(keyMsg("enter")) // the list has not arrived yet
+	h.settle()
+	if _, ok := h.rv.Active(); !ok {
+		t.Fatal("enter on the loading list left the pull request")
+	}
+	h.wantScreen("Local changes (leave this pull request)", "reviewing #7", "Wip thing")
+}
+
 func TestLeavePullRequestFromList(t *testing.T) {
 	w := newWorld()
 	h := newHarness(t, w)

@@ -84,10 +84,10 @@ func errorText(resp *http.Response) string {
 		Error string `json:"error"`
 	}
 	if json.Unmarshal(raw, &e) == nil && e.Error != "" {
-		return e.Error
+		return StripControl(e.Error)
 	}
 	if s := strings.TrimSpace(string(raw)); s != "" {
-		return s
+		return StripControl(s)
 	}
 	return resp.Status
 }
@@ -110,7 +110,7 @@ func (p *PRHTTP) List(ctx context.Context) (PRList, error) {
 	}
 	out := PRList{PRs: make([]PRSummary, len(r.PRs)), More: r.More}
 	for i, x := range r.PRs {
-		out.PRs[i] = PRSummary{x.Number, x.Title, x.Author, x.URL, x.Draft, x.Review}
+		out.PRs[i] = PRSummary{x.Number, StripControl(x.Title), StripControl(x.Author), StripControl(x.URL), x.Draft, StripControl(x.Review)}
 	}
 	return out, nil
 }
@@ -134,8 +134,9 @@ func (p *PRHTTP) Info(ctx context.Context) (PRInfo, error) {
 	if err := p.call(ctx, http.MethodGet, "/api/pr/meta", nil, nil, &r); err != nil {
 		return PRInfo{}, err
 	}
-	return PRInfo{Number: r.Number, Title: r.Title, Author: r.Author, URL: r.URL, Base: r.Base, Head: r.Head,
-		HeadSHA: r.HeadSHA, State: r.State, Merged: r.Merged, ReadOnly: r.ReadOnly, WriteAccess: r.WriteAccess, Warning: r.Warning}, nil
+	return PRInfo{Number: r.Number, Title: StripControl(r.Title), Author: StripControl(r.Author), URL: StripControl(r.URL),
+		Base: StripControl(r.Base), Head: StripControl(r.Head), HeadSHA: StripControl(r.HeadSHA), State: StripControl(r.State),
+		Merged: r.Merged, ReadOnly: r.ReadOnly, WriteAccess: r.WriteAccess, Warning: StripControl(r.Warning)}, nil
 }
 
 // Forge implements PRAPI.
@@ -182,8 +183,8 @@ func (p *PRHTTP) Comments(ctx context.Context) ([]PRComment, error) {
 	}
 	out := make([]PRComment, len(r.Review))
 	for i, c := range r.Review {
-		out[i] = PRComment{ID: c.ID, Path: c.Path, Line: c.Line, Old: strings.EqualFold(c.Side, "LEFT"),
-			ReplyTo: c.InReplyTo, Author: c.Author, Body: c.Body, URL: c.URL}
+		out[i] = PRComment{ID: c.ID, Path: StripControl(c.Path), Line: c.Line, Old: strings.EqualFold(c.Side, "LEFT"),
+			ReplyTo: c.InReplyTo, Author: StripControl(c.Author), Body: StripControl(c.Body), URL: StripControl(c.URL)}
 	}
 	return out, nil
 }
@@ -197,7 +198,7 @@ type draftJSON struct {
 }
 
 func (d draftJSON) draft() PRDraft {
-	return PRDraft{ID: d.ID, Path: d.Path, Line: d.Line, Old: strings.EqualFold(d.Side, "LEFT"), Body: d.Body}
+	return PRDraft{ID: d.ID, Path: StripControl(d.Path), Line: d.Line, Old: strings.EqualFold(d.Side, "LEFT"), Body: StripControl(d.Body)}
 }
 
 // Drafts implements PRAPI.
@@ -257,10 +258,10 @@ func (p *PRHTTP) MergeStatus(ctx context.Context) (PRMergeStatus, error) {
 	if err := p.call(ctx, http.MethodGet, "/api/pr/merge-status", nil, nil, &r); err != nil {
 		return PRMergeStatus{}, err
 	}
-	st := PRMergeStatus{State: r.Status.State, Reason: r.Status.Reason, Methods: r.Status.Methods, CanMerge: r.CanMerge,
-		Stale: r.Stale, Rewritten: r.Rewritten, InProgress: r.InProgress, Base: r.Base, Defaults: map[string]MergeText{}}
+	st := PRMergeStatus{State: r.Status.State, Reason: StripControl(r.Status.Reason), Methods: r.Status.Methods, CanMerge: r.CanMerge,
+		Stale: r.Stale, Rewritten: r.Rewritten, InProgress: r.InProgress, Base: StripControl(r.Base), Defaults: map[string]MergeText{}}
 	for m, d := range r.Defaults {
-		st.Defaults[m] = MergeText{Title: d["title"], Message: d["message"]}
+		st.Defaults[m] = MergeText{Title: StripControl(d["title"]), Message: StripControl(d["message"])}
 	}
 	return st, nil
 }
