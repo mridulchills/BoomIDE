@@ -20,6 +20,7 @@ const (
 	findTimeout = 10 * time.Second
 	finderRows  = 14 // most result rows the panel shows
 	wheelRows   = 3
+	findRefresh = 500 * time.Millisecond // how often to ask again while the engine indexes
 )
 
 // findMsg carries a finished /api/find call back to the panel.
@@ -29,11 +30,17 @@ type findMsg struct {
 	err  error
 }
 
+// findRefreshMsg asks the panel to run its query again while the engine
+// indexes. seq is the call it follows; a newer call makes it stale.
+type findRefreshMsg struct{ seq int }
+
 // finder is the Cmd+P panel: a query box over live fuzzy results. Every key
 // press starts a new engine call off the update loop and cancels the one
 // before it, so typing never waits on a search; an answer that arrives for an
 // older query is dropped. Enter while the current query's answer is on its way
 // opens the top of that answer when it lands, never a result of an older query.
+// While the engine is still indexing, the panel asks again every findRefresh
+// until the engine is ready, so files the index adds appear on their own.
 type finder struct {
 	hb *hub
 
@@ -44,7 +51,8 @@ type finder struct {
 	err       string
 	focusList bool
 
-	seq          int
+	seq          int // the latest engine call
+	queried      int // seq of the call for the current text
 	answered     int // seq of the last answer applied
 	openOnAnswer bool
 	cancel       context.CancelFunc
@@ -68,8 +76,15 @@ func (f *finder) reset() tea.Cmd {
 // query starts the engine call for the current text. A pending Enter was
 // for the text before, so it is dropped.
 func (f *finder) query() tea.Cmd {
-	f.seq++
 	f.openOnAnswer = false
+	cmd := f.ask()
+	f.queried = f.seq
+	return cmd
+}
+
+// ask starts an engine call for the current text and cancels the one before.
+func (f *finder) ask() tea.Cmd {
+	f.seq++
 	seq, q, nav := f.seq, f.q.Value(), f.hb.nav
 	if f.cancel != nil {
 		f.cancel()
@@ -87,7 +102,7 @@ func (f *finder) Update(msg tea.Msg, h app.Host) tea.Cmd {
 	switch msg := msg.(type) {
 	case findMsg:
 		if msg.seq != f.seq {
-			return nil // an answer to an older query
+			return nil // an answer to an older call
 		}
 		f.asked, f.answered = true, msg.seq
 		if msg.err != nil {
@@ -101,6 +116,11 @@ func (f *finder) Update(msg tea.Msg, h app.Host) tea.Cmd {
 		if f.openOnAnswer {
 			f.openOnAnswer = false
 			return f.accept(f.list.cur, h)
+		}
+		return f.resume()
+	case findRefreshMsg:
+		if msg.seq == f.seq && f.indexing {
+			return f.ask()
 		}
 	case tea.PasteMsg:
 		if f.q.paste(msg.Content) {
@@ -173,7 +193,18 @@ func (f *finder) key(k tea.KeyPressMsg, h app.Host) tea.Cmd {
 }
 
 // pending reports whether the answer for the current query has not landed.
-func (f *finder) pending() bool { return f.answered != f.seq }
+func (f *finder) pending() bool { return f.answered < f.queried }
+
+// resume schedules the next ask while the last answer was still indexing.
+// The panel only gets messages while open, so returning to it from the viewer
+// resumes too.
+func (f *finder) resume() tea.Cmd {
+	if !f.indexing || f.pending() {
+		return nil
+	}
+	seq := f.seq
+	return tea.Tick(findRefresh, func(time.Time) tea.Msg { return findRefreshMsg{seq} })
+}
 
 // accept opens result i in the viewer.
 func (f *finder) accept(i int, h app.Host) tea.Cmd {

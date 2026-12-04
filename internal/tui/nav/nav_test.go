@@ -181,6 +181,40 @@ func TestFinderErrorsAndEmptyStates(t *testing.T) {
 	h.waitFor("error: engine down")
 }
 
+// While the engine indexes, the finder asks again on its own, so files the
+// index adds appear without a key press, also after a trip to the viewer.
+func TestFinderRefreshesWhileIndexing(t *testing.T) {
+	all := projectFiles()
+	h := newHarness(t, all)
+	h.files.Files = map[string][]string{"docs/guide.md": all["docs/guide.md"]}
+	h.files.Indexing = true
+	h.start(140, 40)
+	h.press("cmd+p")
+	h.typeText("readme")
+	h.waitFor("indexing the workspace")
+	h.settle()
+	h.files.Files, h.files.Indexing = all, false // the index finishes
+	h.waitFor("1 of 1 shown")
+	h.must("README.md")
+	h.mustNot("still indexing")
+
+	// Partial results, then the viewer, which drops the finder's messages.
+	h.press("esc")
+	h.files.Files = map[string][]string{"README.md": all["README.md"]}
+	h.files.Indexing = true
+	h.press("cmd+p")
+	h.typeText("md")
+	h.waitFor("1 of 1 shown · still indexing")
+	h.press("enter")
+	h.waitFor("lines")
+	h.files.Files, h.files.Indexing = all, false
+	time.Sleep(600 * time.Millisecond)
+	h.settle()
+	h.press("esc")
+	h.waitFor("1 of 2 shown")
+	h.mustNot("still indexing")
+}
+
 func TestFinderMouse(t *testing.T) {
 	h := newHarness(t, projectFiles())
 	h.start(140, 40)

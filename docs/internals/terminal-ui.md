@@ -89,6 +89,8 @@ Each package has a small surface and tests plus a benchmark (`make verify`).
   - *File finder.* A query box over live fuzzy results from `/api/find`.
     Each key press starts a new engine call off the update loop and cancels the
     previous one; answers for an older query are dropped, so typing never waits.
+    While the engine is still indexing, the finder asks again every 500 ms
+    until the engine is ready, so new files appear without a key press.
     Arrows or `ctrl+n`/`ctrl+p` move, `enter` opens the file in the viewer,
     `esc` closes. Plain letters always type; `tab` moves focus to the results,
     where `j`/`k`/`g`/`G` move and `/` or `i` returns to the query.
