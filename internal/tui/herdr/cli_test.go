@@ -52,7 +52,7 @@ func TestCLICommands(t *testing.T) {
 		"pane split w1:p1 --direction right --ratio 0.5 --focus":          splitJSON,
 		"pane run w1:p3 exec px0":                                         `{"result":{}}`,
 		"pane send-text w1:p1 hello":                                      ``,
-		"notification show px0 --body=-boom":                              `{"result":{}}`,
+		"notification show px0 --body -boom":                              `{"result":{}}`,
 	}}
 	c := NewCLI(s.run)
 
@@ -83,9 +83,26 @@ func TestCLICommands(t *testing.T) {
 		"pane split w1:p1 --direction right --ratio 0.5 --focus --cwd /r",
 		"pane split w1:p1 --direction right --ratio 0.5 --focus",
 		"pane run w1:p3 exec px0", "pane send-text w1:p1 hello",
-		"notification show px0 --body=-boom"}
+		"notification show px0 --body -boom"}
 	if strings.Join(s.ran, "|") != strings.Join(wantRan, "|") {
 		t.Errorf("ran %q\nwant %q", s.ran, wantRan)
+	}
+}
+
+// herdr 0.9 rejects `--body=<text>` with "unknown option", so the body must
+// be its own argument after `--body`, even when it starts with a hyphen.
+func TestCLINotifyPassesBodyAsSeparateArgument(t *testing.T) {
+	var got []string
+	run := func(args ...string) ([]byte, error) {
+		got = append([]string(nil), args...)
+		return []byte(`{"result":{}}`), nil
+	}
+	if err := NewCLI(run).Notify("px0", "-pane w1:p4 is not next to pane w1:p1"); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"notification", "show", "px0", "--body", "-pane w1:p4 is not next to pane w1:p1"}
+	if strings.Join(got, "\x00") != strings.Join(want, "\x00") {
+		t.Errorf("args = %q, want %q", got, want)
 	}
 }
 

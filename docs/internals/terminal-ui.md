@@ -155,7 +155,7 @@ tests never start herdr):
 | Open the split | `herdr pane split <active> --direction right --ratio 0.5 --focus [--cwd <dir>]` |
 | Start px0 | `herdr pane run <new> "exec sh -c '<px0> tui --herdr-origin <active>; ...'"` |
 | Move focus | `herdr pane neighbor --pane <from> --direction <dir>`, then `herdr pane focus --pane <from> --direction <dir>` |
-| Report a failed toggle | `herdr notification show px0 --body=<error>` |
+| Report a failed toggle | `herdr notification show px0 --body <error>` |
 | Send to the agent | `herdr pane process-info --pane <origin>` (is an agent in the foreground?), then `herdr pane send-text <origin> <text>` |
 
 ### Sending to the agent
