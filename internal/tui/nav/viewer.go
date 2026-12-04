@@ -82,7 +82,7 @@ func (v *viewer) open(path string, line int, origin string) tea.Cmd {
 	v.want = max(line-1, 0)
 	v.cur, v.top = v.want, 0
 	v.selActive, v.dragging, v.dragMoved = false, false, false
-	return v.load(v.want / chunkLines)
+	return v.ensure()
 }
 
 // load requests chunk i unless it is present or on its way.
@@ -101,10 +101,14 @@ func (v *viewer) load(i int) tea.Cmd {
 }
 
 // ensure loads the chunks under the viewport (and the next one, so scrolling
-// down does not stall) and drops chunks far from it.
+// down does not stall) and drops chunks far from it. Until the first chunk
+// has landed it asks for that one only, unless loading it failed.
 func (v *viewer) ensure() tea.Cmd {
 	if !v.loaded {
-		return nil
+		if v.err != "" {
+			return nil
+		}
+		return v.load(v.want / chunkLines)
 	}
 	body := v.bodyH()
 	first, last := v.top/chunkLines, (v.top+body)/chunkLines+1
