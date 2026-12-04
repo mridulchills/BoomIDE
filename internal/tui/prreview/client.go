@@ -2,6 +2,7 @@ package prreview
 
 import (
 	"context"
+	"errors"
 
 	"px0/internal/tui/engine"
 )
@@ -34,4 +35,38 @@ func (n *noted) Diff(ctx context.Context, path string, group engine.Group) (engi
 	n.st.maybeRefresh()
 	fd.Notes = n.st.notesFor(path)
 	return fd, nil
+}
+
+func (n *noted) navigator() (engine.Navigator, error) {
+	if nv, ok := n.Client.(engine.Navigator); ok {
+		return nv, nil
+	}
+	return nil, errors.New("this pull request engine cannot navigate files")
+}
+
+// Find implements engine.Navigator against the pull request's own engine.
+func (n *noted) Find(ctx context.Context, query string, limit int) (engine.FindResponse, error) {
+	nv, err := n.navigator()
+	if err != nil {
+		return engine.FindResponse{}, err
+	}
+	return nv.Find(ctx, query, limit)
+}
+
+// Search implements engine.Navigator against the pull request's own engine.
+func (n *noted) Search(ctx context.Context, opts engine.SearchOpts) (engine.SearchResponse, error) {
+	nv, err := n.navigator()
+	if err != nil {
+		return engine.SearchResponse{}, err
+	}
+	return nv.Search(ctx, opts)
+}
+
+// File implements engine.Navigator against the pull request's own engine.
+func (n *noted) File(ctx context.Context, path string, start, count int) (engine.FileChunk, error) {
+	nv, err := n.navigator()
+	if err != nil {
+		return engine.FileChunk{}, err
+	}
+	return nv.File(ctx, path, start, count)
 }
