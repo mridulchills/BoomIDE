@@ -9,6 +9,7 @@ import (
 	"px0/internal/tui/diffview"
 	"px0/internal/tui/engine"
 	"px0/internal/tui/filelist"
+	"px0/internal/tui/keymap"
 	"px0/internal/tui/selection"
 )
 
@@ -21,6 +22,9 @@ func (m *Model) listHeight() int { return m.lay.bodyH }
 func (m *Model) applySnapshot(s engine.Snapshot) tea.Cmd {
 	m.snap = s
 	m.items = m.buildItems()
+	m.items = filelist.Items(s)
+	m.listLong = filelist.Longest(m.items)
+	m.clampAll()
 
 	if m.curKey != nil {
 		if i := filelist.Index(m.items, *m.curKey); i >= 0 {
@@ -54,7 +58,7 @@ func (m *Model) open(i int) tea.Cmd {
 	}
 	m.curKey = &k
 	m.cur = nil
-	m.dScroll, m.dCursor = 0, 0
+	m.dScroll, m.dCursor, m.dHScroll = 0, 0, 0
 	m.clearSelection()
 	return m.loadDiff(k)
 }
@@ -193,6 +197,82 @@ func (m *Model) clampAll() {
 	m.dCursor = min(max(m.dCursor, 0), max(n-1, 0))
 	m.dScroll = min(max(m.dScroll, 0), max(n-m.lay.diffH, 0))
 	m.fScroll = min(max(m.fScroll, 0), max(len(m.items)-m.listHeight(), 0))
+	m.fHScroll = min(max(m.fHScroll, 0), filelist.MaxScroll(m.listLong, m.lay.listW))
+	limit := 0
+	if m.cur != nil && m.cur.model != nil {
+		limit = diffview.MaxScroll(m.cur.model, m.lay.diffW, m.effUni, m.lay.leftW)
+	}
+	m.dHScroll = min(max(m.dHScroll, 0), limit)
+}
+
+// relayout recomputes the geometry from the window and the reviewer's sizes,
+// and keeps the view consistent with it.
+func (m *Model) relayout() {
+	m.lay = layoutFor(m.w, m.h, m.sz)
+	if m.lay.listW == 0 && m.focus == keymap.Files {
+		m.focus = keymap.Diff // a hidden list cannot hold focus
+	}
+	m.syncMode()
+	m.clampAll()
+}
+
+// hscroll scrolls the focused pane sideways by delta cells.
+func (m *Model) hscroll(delta int) {
+	if m.focus == keymap.Files {
+		m.fHScroll += delta
+	} else {
+		m.dHScroll += delta
+	}
+	m.clampAll()
+}
+
+// hscrollAt scrolls the pane under screen position (x, y) by delta cells.
+func (m *Model) hscrollAt(x, y, delta int) {
+	switch {
+	case m.lay.inList(x, y):
+		m.fHScroll += delta
+	case m.lay.inDiff(x, y):
+		m.dHScroll += delta
+	}
+	m.clampAll()
+}
+
+// hscrollReset scrolls the focused pane back to its first column.
+func (m *Model) hscrollReset() {
+	if m.focus == keymap.Files {
+		m.fHScroll = 0
+	} else {
+		m.dHScroll = 0
+	}
+}
+
+// resizeList changes the file list width by delta cells; the list reappears
+// first when it was hidden.
+func (m *Model) resizeList(delta int) {
+	m.setListWidth(m.lay.listW + delta)
+}
+
+func (m *Model) setListWidth(w int) {
+	m.sz.hidden = false
+	m.sz.listW = max(w, 1)
+	m.relayout()
+}
+
+// toggleList hides or shows the file list.
+func (m *Model) toggleList() {
+	m.sz.hidden = !m.sz.hidden
+	m.relayout()
+}
+
+// resizeSplit moves the divider between the old and new columns by delta
+// permille of the pane.
+func (m *Model) resizeSplit(delta int) {
+	m.setSplit(permilleFor(m.lay.diffW, m.lay.leftW) + delta)
+}
+
+func (m *Model) setSplit(permille int) {
+	m.sz.split = min(max(permille, 1), 999)
+	m.relayout()
 }
 
 // moveCursor moves the diff cursor by delta rows, scrolling to keep it in

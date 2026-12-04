@@ -21,7 +21,7 @@ make test
 
 # 2. Build local binary and verify sanity
 make build
-./px0 --version
+./boomide --version
 ```
 
 ## 3. Release Methods
@@ -86,5 +86,5 @@ git push origin v0.2.0
   ```
 1. Verify self-update functionality:
   ```bash
-  px0 --update
+  boomide --update
   ```

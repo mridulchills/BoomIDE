@@ -38,6 +38,7 @@ type Binding struct {
 // ones for the same key and context.
 type Map struct {
 	bindings []Binding
+	titles   map[Context]string
 }
 
 // Canonical normalizes a key name: lower case, modifiers in the order

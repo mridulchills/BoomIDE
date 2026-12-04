@@ -2794,11 +2794,11 @@ func localPost(w http.ResponseWriter, r *http.Request) bool {
 	}
 	host = strings.Trim(host, "[]")
 	if host != "localhost" && net.ParseIP(host) == nil {
-		fail(w, http.StatusForbidden, "open px0 by IP address or localhost to set up language servers")
+		fail(w, http.StatusForbidden, "open BoomIDE by IP address or localhost to set up language servers")
 		return false
 	}
 	if o, err := url.Parse(r.Header.Get("Origin")); err != nil || o.Host != r.Host {
-		fail(w, http.StatusForbidden, "request did not come from px0")
+		fail(w, http.StatusForbidden, "request did not come from BoomIDE")
 		return false
 	}
 	return true

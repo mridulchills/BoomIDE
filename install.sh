@@ -1,8 +1,8 @@
 #!/usr/bin/env sh
-# Universal installer script for px0 (https://px0.ai)
+# Universal installer script for BoomIDE (a fork of px0, https://px0.ai)
 #
 # Usage:
-#   curl -fsSL https://px0.ai/install.sh | sh
+#   curl -fsSL https://px0.ai/install.sh | sh   # upstream px0 installer
 #
 # Environment variables:
 #   VERSION      - target version to install (e.g. "0.1.0" or "latest", default: "latest")
@@ -169,12 +169,13 @@ if [ -z "$TARGET_DIR" ]; then
     TARGET_DIR="/usr/local/bin"
   else
     # Emergency fallback (e.g. read-only HOME without sudo)
-    TARGET_DIR="${TMPDIR:-/tmp}/px0/bin"
+    TARGET_DIR="${TMPDIR:-/tmp}/boomide/bin"
     mkdir -p "$TARGET_DIR" 2>/dev/null || true
   fi
 fi
 
-TARGET_BIN="${TARGET_DIR}/px0${BINARY_EXT}"
+TARGET_BIN="${TARGET_DIR}/boomide${BINARY_EXT}"
+ALIAS_BIN="${TARGET_DIR}/px0${BINARY_EXT}"
 
 # 6. Check existing installation and version
 ACTION="Installed"
@@ -191,7 +192,7 @@ if [ -f "$TARGET_BIN" ] || [ -L "$TARGET_BIN" ]; then
   fi
 
   if [ -n "$CURRENT_VER" ]; then
-    log_step "Found existing px0 v${CURRENT_VER} at ${BOLD}${TARGET_BIN}${RESET}"
+    log_step "Found existing BoomIDE v${CURRENT_VER} at ${BOLD}${TARGET_BIN}${RESET}"
     ACTION="Updated"
   else
     log_step "Replacing existing binary at ${BOLD}${TARGET_BIN}${RESET}..."
@@ -199,20 +200,27 @@ if [ -f "$TARGET_BIN" ] || [ -L "$TARGET_BIN" ]; then
   fi
 fi
 
-BINARY_NAME="px0-${VERSION}-${OS}-${ARCH}${BINARY_EXT}"
+# Releases name the binary boomide-<ver>-<os>-<arch>; releases cut before the
+# rename (and upstream px0) name it px0-<ver>-<os>-<arch>.
+BINARY_NAME="boomide-${VERSION}-${OS}-${ARCH}${BINARY_EXT}"
+LEGACY_BINARY_NAME="px0-${VERSION}-${OS}-${ARCH}${BINARY_EXT}"
 DOWNLOAD_URL="https://github.com/${REPO}/releases/download/v${VERSION}/${BINARY_NAME}"
 
 # Fallback download url without 'v' prefix in tag if needed
 FALLBACK_URL="https://github.com/${REPO}/releases/download/${VERSION}/${BINARY_NAME}"
+LEGACY_URL="https://github.com/${REPO}/releases/download/v${VERSION}/${LEGACY_BINARY_NAME}"
+LEGACY_FALLBACK_URL="https://github.com/${REPO}/releases/download/${VERSION}/${LEGACY_BINARY_NAME}"
 
-TMP_DIR="$(mktemp -d 2>/dev/null || mktemp -d -t 'px0install')"
+TMP_DIR="$(mktemp -d 2>/dev/null || mktemp -d -t 'boomideinstall')"
 trap 'rm -rf "$TMP_DIR"' EXIT
 
 log_step "Downloading ${BINARY_NAME}..."
-TMP_FILE="${TMP_DIR}/px0"
+TMP_FILE="${TMP_DIR}/boomide"
 
 if ! fetch_file "$DOWNLOAD_URL" "$TMP_FILE" 2>/dev/null; then
-  if ! fetch_file "$FALLBACK_URL" "$TMP_FILE" 2>/dev/null; then
+  if ! fetch_file "$FALLBACK_URL" "$TMP_FILE" 2>/dev/null \
+    && ! fetch_file "$LEGACY_URL" "$TMP_FILE" 2>/dev/null \
+    && ! fetch_file "$LEGACY_FALLBACK_URL" "$TMP_FILE" 2>/dev/null; then
     log_error "Failed to download binary from $DOWNLOAD_URL"
     log_warn "If this version is newly tagged, the GitHub Action release build may still be compiling."
     exit 1
@@ -236,9 +244,16 @@ else
 fi
 
 if [ "$ACTION" = "Updated" ]; then
-  log_info "px0 successfully updated (v${CURRENT_VER} -> v${VERSION})!"
+  log_info "BoomIDE successfully updated (v${CURRENT_VER} -> v${VERSION})!"
 else
-  log_info "px0 v${VERSION} installed successfully!"
+  log_info "BoomIDE v${VERSION} installed successfully!"
+fi
+
+# px0 stays as an alias for the same binary, so existing callers keep working.
+if [ "${USE_SUDO:-0}" = "1" ]; then
+  sudo ln -sf "boomide${BINARY_EXT}" "$ALIAS_BIN"
+else
+  ln -sf "boomide${BINARY_EXT}" "$ALIAS_BIN"
 fi
 
 # Check if TARGET_DIR is in PATH
@@ -297,7 +312,7 @@ if [ "$PATH_ALREADY_CONFIGURED" = "0" ]; then
     if has_path_configured "$SHELL_RC" "$TARGET_DIR"; then
       log_info "PATH addition already present in ${SHELL_RC}."
     else
-      printf "\n# Added by px0 installer\nexport PATH=\"%s:\$PATH\"\n" "$TARGET_DIR" >> "$SHELL_RC"
+      printf "\n# Added by BoomIDE installer\nexport PATH=\"%s:\$PATH\"\n" "$TARGET_DIR" >> "$SHELL_RC"
       log_info "Added ${TARGET_DIR} to PATH in ${SHELL_RC}"
     fi
   else
@@ -306,7 +321,7 @@ if [ "$PATH_ALREADY_CONFIGURED" = "0" ]; then
   fi
 fi
 
-printf "\nRun %b to get started:\n\n" "${BOLD}px0${RESET}"
-printf "  ${AMBER}px0${RESET}                                      # launch workbench\n"
-printf "  ${AMBER}px0 .${RESET}                                    # load current directory\n"
-printf "  ${AMBER}px0 https://github.com/org/repo/pull/123${RESET} # review PR in an isolated worktree\n\n"
+printf "\nRun %b to get started:\n\n" "${BOLD}boomide${RESET}"
+printf "  ${AMBER}boomide${RESET}                                  # launch workbench\n"
+printf "  ${AMBER}boomide .${RESET}                                # load current directory\n"
+printf "  ${AMBER}boomide https://github.com/org/repo/pull/123${RESET} # review PR in an isolated worktree\n\n"

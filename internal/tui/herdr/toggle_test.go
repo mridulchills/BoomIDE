@@ -104,7 +104,7 @@ func TestToggleErrors(t *testing.T) {
 		{"unknown pane", &Fake{PaneList: two}, Active{Pane: "w9:p9"}, "pane w9:p9 not found"},
 		{"list fails", &Fake{Err: map[string]error{"Panes": boom}}, Active{Pane: "w1:p1"}, "boom"},
 		{"split fails", &Fake{PaneList: two, Err: map[string]error{"Split": boom}}, Active{Pane: "w1:p1"}, "boom"},
-		{"run fails", &Fake{PaneList: two, Err: map[string]error{"Run": boom}}, Active{Pane: "w1:p1"}, "start px0 in pane new1: boom"},
+		{"run fails", &Fake{PaneList: two, Err: map[string]error{"Run": boom}}, Active{Pane: "w1:p1"}, "start BoomIDE in pane new1: boom"},
 		{"focus px0 fails", &Fake{PaneList: two, Procs: map[string][]Process{"w1:p2": viewerProc("w1:p1")}, Err: map[string]error{"Focus": boom}}, Active{Pane: "w1:p1"}, "boom"},
 		{"origin gone", &Fake{PaneList: two[1:], Procs: map[string][]Process{"w1:p2": viewerProc("w1:p1")}}, Active{Pane: "w1:p2"}, "w1:p1) is gone"},
 		{"focus origin fails", &Fake{PaneList: two, Procs: map[string][]Process{"w1:p2": viewerProc("w1:p1")}, Err: map[string]error{"Focus": boom}}, Active{Pane: "w1:p2"}, "boom"},
@@ -135,6 +135,9 @@ func TestOriginOf(t *testing.T) {
 		{[]string{"px0", "tui", "--herdr-origin", "w1:p1"}, "w1:p1", true},
 		{[]string{"px0", "tui", "--herdr-origin=w1:p1", "."}, "w1:p1", true},
 		{[]string{"px0", "tui", ".", "--herdr-origin", "w2:p3"}, "w2:p3", true},
+		// A pane started as boomide, by path or by name, is found like a px0 one.
+		{[]string{"boomide", "tui", "--herdr-origin", "w1:p1"}, "w1:p1", true},
+		{[]string{"/usr/local/bin/boomide", "tui", "--herdr-origin=w1:p4", "."}, "w1:p4", true},
 		{[]string{"px0", "tui"}, "", false},
 		{[]string{"px0", "tui", "--herdr-origin"}, "", false},
 		{[]string{"px0", "tui", "--herdr-origin="}, "", false},
@@ -199,7 +202,7 @@ func TestStartCommandRunsPx0(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if s := string(out); !strings.Contains(s, "boom") || !strings.Contains(s, "px0 exited with status 3") {
+		if s := string(out); !strings.Contains(s, "boom") || !strings.Contains(s, "BoomIDE exited with status 3") {
 			t.Errorf("output = %q", s)
 		}
 	})
@@ -211,5 +214,47 @@ func BenchmarkToggleOpen(b *testing.B) {
 		if _, err := Toggle(f, Active{Pane: "w1:p1", CWD: "/repo"}, "/bin/px0"); err != nil {
 			b.Fatal(err)
 		}
+	}
+}
+
+func splitCWD(f *Fake) string {
+	for _, c := range f.Calls {
+		if rest, ok := strings.CutPrefix(c, "Split w1:p1 "); ok {
+			return rest
+		}
+	}
+	return "<no split>"
+}
+
+func TestToggleOpensInAgentCWD(t *testing.T) {
+	agent, other := t.TempDir(), t.TempDir()
+	panes := []Pane{{ID: "w1:p1", TabID: "w1:t1", CWD: "/primary"}}
+	procs := func(ps ...Process) *Fake {
+		return &Fake{PaneList: panes, Procs: map[string][]Process{"w1:p1": ps}}
+	}
+	missing := agent + "/gone"
+	tests := []struct {
+		name string
+		f    *Fake
+		a    Active
+		want string
+	}{
+		{"agent cwd beats pane cwd", procs(Process{PID: 10, PGID: 20, CWD: other}, Process{PID: 20, PGID: 20, CWD: agent}), Active{Pane: "w1:p1", PaneCWD: "/primary"}, agent},
+		{"no group leader: first usable cwd", procs(Process{PID: 10, PGID: 99}, Process{PID: 11, PGID: 99, CWD: agent}), Active{Pane: "w1:p1", PaneCWD: "/primary"}, agent},
+		{"no usable cwd: pane cwd", procs(Process{PID: 10, PGID: 10}, Process{PID: 11, PGID: 10, CWD: missing}), Active{Pane: "w1:p1", PaneCWD: "/primary"}, "/primary"},
+		{"leader cwd missing: next usable", procs(Process{PID: 10, PGID: 10, CWD: missing}, Process{PID: 11, PGID: 10, CWD: agent}), Active{Pane: "w1:p1", PaneCWD: "/primary"}, agent},
+		{"process info fails: pane cwd", &Fake{PaneList: panes, Err: map[string]error{"Processes": errors.New("closing")}}, Active{Pane: "w1:p1", PaneCWD: "/primary"}, "/primary"},
+		{"nothing known: inherit", procs(), Active{Pane: "w1:p1"}, ""},
+		{"explicit cwd wins", procs(Process{PID: 20, PGID: 20, CWD: agent}), Active{Pane: "w1:p1", CWD: "/explicit", PaneCWD: "/primary"}, "/explicit"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := Toggle(tc.f, tc.a, "px0"); err != nil {
+				t.Fatal(err)
+			}
+			if got := splitCWD(tc.f); got != tc.want {
+				t.Errorf("split cwd = %q, want %q", got, tc.want)
+			}
+		})
 	}
 }

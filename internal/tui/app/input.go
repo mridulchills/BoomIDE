@@ -52,7 +52,9 @@ func (m *Model) run(a keymap.Action) tea.Cmd {
 	case keymap.OverlayClose:
 		m.ClosePanel()
 	case keymap.FocusToggle:
-		if m.focus == keymap.Files {
+		if !m.lay.hasList() {
+			m.focus = keymap.Diff
+		} else if m.focus == keymap.Files {
 			m.focus = keymap.Diff
 		} else {
 			m.focus = keymap.Files
@@ -62,6 +64,22 @@ func (m *Model) run(a keymap.Action) tea.Cmd {
 		m.unified = &u
 		m.syncMode()
 		m.clampAll()
+	case keymap.ScrollLeft:
+		m.hscroll(-hStep)
+	case keymap.ScrollRight:
+		m.hscroll(hStep)
+	case keymap.ScrollReset:
+		m.hscrollReset()
+	case keymap.ListNarrow:
+		m.resizeList(-listStep)
+	case keymap.ListWiden:
+		m.resizeList(listStep)
+	case keymap.ListToggle:
+		m.toggleList()
+	case keymap.SplitOldNarr:
+		m.resizeSplit(-splitStep)
+	case keymap.SplitOldWide:
+		m.resizeSplit(splitStep)
 	case keymap.FileNext:
 		return m.stepFile(1)
 	case keymap.FilePrev:
@@ -115,7 +133,7 @@ func (m *Model) run(a keymap.Action) tea.Cmd {
 	case keymap.DiffBack:
 		if m.selActive {
 			m.clearSelection()
-		} else {
+		} else if m.lay.hasList() {
 			m.focus = keymap.Files
 		}
 	}
@@ -132,9 +150,14 @@ func (m *Model) setSide(s selection.Side) {
 	}
 }
 
+// hasDiffRows reports whether a diff is drawn, so its column divider exists.
+func (m *Model) hasDiffRows() bool {
+	return m.cur != nil && m.cur.model != nil && !m.cur.model.Binary && len(m.cur.model.Side) > 0
+}
+
 // diffParams is the frame description shared by rendering and hit-testing.
 func (m *Model) diffParams() diffview.Params {
-	p := diffview.Params{Unified: m.effUni, Width: m.lay.diffW, Height: m.lay.diffH, Scroll: m.dScroll, Cursor: -1}
+	p := diffview.Params{Unified: m.effUni, Width: m.lay.diffW, Height: m.lay.diffH, Scroll: m.dScroll, LeftW: m.lay.leftW, HScroll: m.dHScroll, Cursor: -1}
 	if m.focus == keymap.Diff || m.selActive {
 		p.Cursor = m.dCursor
 	}
@@ -149,6 +172,10 @@ func (m *Model) click(ev tea.Mouse) tea.Cmd {
 		return nil
 	}
 	switch {
+	case m.lay.onListDivider(ev.X, ev.Y):
+		m.divDrag = listDivider
+	case !m.effUni && m.hasDiffRows() && m.lay.onColDivider(ev.X, ev.Y):
+		m.divDrag = colDivider
 	case m.lay.inList(ev.X, ev.Y):
 		m.focus = keymap.Files
 		if i, ok := filelist.Locate(m.items, m.fScroll, ev.Y-m.lay.bodyTop); ok {
@@ -175,6 +202,14 @@ func (m *Model) click(ev tea.Mouse) tea.Cmd {
 // drag extends the selection while the button is held, scrolling when the
 // pointer leaves the pane at the top or bottom.
 func (m *Model) drag(ev tea.Mouse) {
+	switch m.divDrag {
+	case listDivider:
+		m.setListWidth(ev.X)
+		return
+	case colDivider:
+		m.setSplit(permilleFor(m.lay.diffW, ev.X-m.lay.diffX))
+		return
+	}
 	if !m.dragging || m.cur == nil || m.cur.model == nil {
 		return
 	}
@@ -201,6 +236,7 @@ func (m *Model) drag(ev tea.Mouse) {
 }
 
 func (m *Model) release() {
+	m.divDrag = noDivider
 	if !m.dragging {
 		return
 	}
@@ -220,7 +256,17 @@ func (m *Model) wheel(ev tea.Mouse) {
 	case tea.MouseWheelUp:
 		d = -wheelStep
 	case tea.MouseWheelDown:
+	case tea.MouseWheelLeft:
+		m.hscrollAt(ev.X, ev.Y, -wheelHStep)
+		return
+	case tea.MouseWheelRight:
+		m.hscrollAt(ev.X, ev.Y, wheelHStep)
+		return
 	default:
+		return
+	}
+	if ev.Mod&tea.ModShift != 0 { // shift+wheel scrolls sideways
+		m.hscrollAt(ev.X, ev.Y, d/wheelStep*wheelHStep)
 		return
 	}
 	switch {
@@ -235,7 +281,12 @@ func (m *Model) wheel(ev tea.Mouse) {
 // Host implementation.
 
 // Selection implements Host.
-func (m *Model) Selection() selection.Selection { return m.selection }
+func (m *Model) Selection() selection.Selection {
+	if sp, ok := m.panel.(SelectionProvider); ok {
+		return sp.Selection()
+	}
+	return m.selection
+}
 
 // Current implements Host.
 func (m *Model) Current() (engine.Change, bool) {
@@ -259,7 +310,7 @@ func (m *Model) OpenPanel(id string) {
 func (m *Model) ClosePanel() { m.panel = nil }
 
 // SendSelection implements Host.
-func (m *Model) SendSelection() error { return m.SendToAgent(m.selection, "") }
+func (m *Model) SendSelection() error { return m.SendToAgent(m.Selection(), "") }
 
 // SendToAgent implements Host.
 func (m *Model) SendToAgent(sel selection.Selection, comment string) error {

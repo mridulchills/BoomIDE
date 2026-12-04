@@ -36,7 +36,7 @@ func (s *scripted) run(args ...string) ([]byte, error) {
 
 const (
 	paneListJSON = `{"id":"cli:pane:list","result":{"panes":[{"cwd":"/r","pane_id":"w1:p1","tab_id":"w1:t1"},{"cwd":"/r/x","pane_id":"w1:p2","tab_id":"w1:t1"}],"type":"pane_list"}}`
-	procJSON     = `{"result":{"process_info":{"foreground_processes":[{"argv":["sh","-c","x"]},{"argv":["px0","tui"]}],"pane_id":"w1:p2"}}}`
+	procJSON     = `{"result":{"process_info":{"foreground_process_group_id":77,"foreground_processes":[{"pid":5,"argv":["sh","-c","x"],"cwd":"/a"},{"pid":77,"argv":["px0","tui"],"cwd":"/b"}],"pane_id":"w1:p2"}}}`
 	splitJSON    = `{"result":{"pane":{"cwd":"/r","pane_id":"w1:p3","tab_id":"w1:t1"},"type":"pane_info"}}`
 )
 
@@ -57,7 +57,8 @@ func TestCLICommands(t *testing.T) {
 		t.Errorf("Panes = %+v, %v", panes, err)
 	}
 	procs, err := c.Processes("w1:p2")
-	if err != nil || len(procs) != 2 || procs[1].Argv[0] != "px0" {
+	if err != nil || len(procs) != 2 || procs[1].Argv[0] != "px0" ||
+		procs[1].PID != 77 || procs[1].CWD != "/b" || procs[1].PGID != 77 || procs[0].CWD != "/a" || procs[0].PGID != 77 {
 		t.Errorf("Processes = %+v, %v", procs, err)
 	}
 	for _, cwd := range []string{"/r", ""} {

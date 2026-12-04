@@ -161,3 +161,35 @@ func BenchmarkSwitchDiff(b *testing.B) {
 		}
 	}
 }
+
+type navClient struct {
+	Client
+	*NavFake
+}
+
+func TestSwitchForwardsNavigationToCurrentClient(t *testing.T) {
+	a := navClient{NewFake(Meta{Name: "a"}, snapOf("a"), nil), NewNavFake(map[string][]string{"local.go": {"x"}})}
+	b := navClient{NewFake(Meta{Name: "b"}, snapOf("b"), nil), NewNavFake(map[string][]string{"pr.go": {"y"}})}
+	sw := NewSwitch(a)
+	ctx := context.Background()
+	if r, err := sw.Find(ctx, "go", 10); err != nil || len(r.Results) != 1 || r.Results[0].Path != "local.go" {
+		t.Fatalf("find = %+v, %v", r, err)
+	}
+	sw.Swap(b)
+	if r, err := sw.Find(ctx, "go", 10); err != nil || len(r.Results) != 1 || r.Results[0].Path != "pr.go" {
+		t.Fatalf("find after swap = %+v, %v", r, err)
+	}
+	if r, err := sw.Search(ctx, SearchOpts{Query: "y"}); err != nil || r.Total != 1 {
+		t.Errorf("search after swap = %+v, %v", r, err)
+	}
+	if c, err := sw.File(ctx, "pr.go", 0, 10); err != nil || c.Total != 1 {
+		t.Errorf("file after swap = %+v, %v", c, err)
+	}
+	if _, err := sw.File(ctx, "local.go", 0, 10); err == nil {
+		t.Error("the old client's file should be unknown after a swap")
+	}
+	sw.Swap(NewFake(Meta{}, snapOf(""), nil))
+	if _, err := sw.Find(ctx, "go", 10); err == nil {
+		t.Error("a client without navigation should report an error")
+	}
+}

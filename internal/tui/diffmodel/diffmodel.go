@@ -7,6 +7,8 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/charmbracelet/x/ansi"
+
 	"px0/internal/tui/engine"
 )
 
@@ -54,6 +56,11 @@ type Model struct {
 	Uni    []UnifiedRow
 	// MaxLine is the largest line number on either side, for gutter sizing.
 	MaxLine int
+	// MaxText is the widest code line in cells; MaxWide the widest hunk
+	// header or note row (with its leading space). They bound how far a
+	// view can scroll sideways.
+	MaxText int
+	MaxWide int
 }
 
 // New builds the model for fd.
@@ -91,7 +98,27 @@ func New(fd engine.FileDiff) *Model {
 	if len(fd.Notes) > 0 {
 		m.attachNotes(fd.Notes)
 	}
+	m.measure()
 	return m
+}
+
+// measure records the widest rows for sideways scrolling.
+func (m *Model) measure() {
+	for _, r := range m.Side {
+		switch {
+		case r.Header != "":
+			m.MaxWide = max(m.MaxWide, ansi.StringWidth(r.Header)+1)
+		case r.Note != "":
+			m.MaxWide = max(m.MaxWide, ansi.StringWidth(r.Note)+1)
+		default:
+			if r.Left.Present {
+				m.MaxText = max(m.MaxText, ansi.StringWidth(r.Left.Text))
+			}
+			if r.Right.Present {
+				m.MaxText = max(m.MaxText, ansi.StringWidth(r.Right.Text))
+			}
+		}
+	}
 }
 
 func (m *Model) track(lines ...int) {

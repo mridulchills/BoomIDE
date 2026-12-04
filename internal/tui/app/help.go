@@ -1,6 +1,7 @@
 package app
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/charmbracelet/x/ansi"
@@ -45,8 +46,17 @@ var sectionTitle = map[keymap.Context]string{
 
 func (p *helpPanel) View(width, height int, th theme.Theme) []string {
 	var lines []string
-	for _, sec := range p.keys.Help(keymap.Global, keymap.Files, keymap.Diff) {
+	order := []keymap.Context{keymap.Global, keymap.Files, keymap.Diff}
+	for _, c := range p.keys.Contexts() {
+		if c != keymap.Overlay && !slices.Contains(order, c) {
+			order = append(order, c) // contexts that later features registered
+		}
+	}
+	for _, sec := range p.keys.Help(order...) {
 		title := sectionTitle[sec.Context]
+		if title == "" {
+			title = p.keys.Title(sec.Context)
+		}
 		if title == "" {
 			title = string(sec.Context)
 		}
@@ -65,7 +75,7 @@ func (p *helpPanel) View(width, height int, th theme.Theme) []string {
 			lines = append(lines, ansi.Truncate(row, width, "…"))
 		}
 	}
-	lines = append(lines, "", theme.Paint("Mouse: click a file, wheel to scroll, drag over diff lines to select.", th.Subtext, nil, false))
+	lines = append(lines, "", theme.Paint("Mouse: click a file, wheel to scroll (shift+wheel sideways), drag over diff lines to select, drag a divider to resize.", th.Subtext, nil, false))
 	p.total, p.page = len(lines), height
 	if len(lines) > height {
 		p.offset = min(p.offset, len(lines)-height)

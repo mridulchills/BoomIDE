@@ -290,6 +290,48 @@ func TestInstallUpdate(t *testing.T) {
 	}
 }
 
+// TestInstallUpdateFindsBoomideAsset covers releases that name the binary
+// boomide-<ver>-<os>-<arch>, the name release builds now use.
+func TestInstallUpdateFindsBoomideAsset(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("requires a runnable .exe; covered on unix")
+	}
+	execPath := filepath.Join(t.TempDir(), "boomide")
+	if err := os.WriteFile(execPath, []byte("#!/bin/sh\necho old\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	assetName := fmt.Sprintf("boomide-0.2.0-%s-%s", runtime.GOOS, runtime.GOARCH)
+	newBinary := []byte("#!/bin/sh\necho new\n")
+	digest := fmt.Sprintf("%x", sha256.Sum256(newBinary))
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/download/" + assetName:
+			_, _ = w.Write(newBinary)
+		case "/checksums.txt":
+			_, _ = fmt.Fprintf(w, "%s  %s\n", digest, assetName)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer ts.Close()
+	rel := &githubRelease{
+		TagName: "v0.2.0",
+		Assets: []struct {
+			Name               string `json:"name"`
+			BrowserDownloadURL string `json:"browser_download_url"`
+		}{
+			{Name: assetName, BrowserDownloadURL: ts.URL + "/download/" + assetName},
+			{Name: "checksums.txt", BrowserDownloadURL: ts.URL + "/checksums.txt"},
+		},
+	}
+	if err := installUpdate(rel, "0.2.0", execPath); err != nil {
+		t.Fatalf("installUpdate failed: %v", err)
+	}
+	if got, _ := os.ReadFile(execPath); string(got) != string(newBinary) {
+		t.Fatalf("installed binary = %q, want %q", got, newBinary)
+	}
+}
+
 // TestAutoUpdateFastPathSkipsNetwork verifies that when the cached state was
 // checked recently and shows no newer version, AutoUpdate never touches the
 // network (and so never reaches the os.Executable()-based install

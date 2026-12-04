@@ -261,7 +261,7 @@ func AutoUpdate(currentVersion string) {
 
 	if latestVer == "" || compareSemver(latestVer, currentVersion) <= 0 {
 		if ui.Verbose {
-			ui.Status("ok", fmt.Sprintf("px0 is up to date (v%s)", currentVersion), "", 0, os.Stdout)
+			ui.Status("ok", fmt.Sprintf("BoomIDE is up to date (v%s)", currentVersion), "", 0, os.Stdout)
 		}
 		return
 	}
@@ -277,7 +277,7 @@ func AutoUpdate(currentVersion string) {
 		latestVer = strings.TrimPrefix(rel.TagName, "v")
 		if compareSemver(latestVer, currentVersion) <= 0 {
 			if ui.Verbose {
-				ui.Status("ok", fmt.Sprintf("px0 is up to date (v%s)", currentVersion), "", 0, os.Stdout)
+				ui.Status("ok", fmt.Sprintf("BoomIDE is up to date (v%s)", currentVersion), "", 0, os.Stdout)
 			}
 			return
 		}
@@ -292,7 +292,7 @@ func AutoUpdate(currentVersion string) {
 		return
 	}
 
-	ui.Status("step", fmt.Sprintf("updating px0 v%s -> v%s...", currentVersion, latestVer), "pass -no-update to skip", 0, os.Stdout)
+	ui.Status("step", fmt.Sprintf("updating BoomIDE v%s -> v%s...", currentVersion, latestVer), "pass -no-update to skip", 0, os.Stdout)
 
 	if err := installUpdate(rel, latestVer, execPath); err != nil {
 		ui.Status("warn", fmt.Sprintf("auto-update failed: %v", err), "continuing with current version", 0, os.Stderr)
@@ -301,7 +301,7 @@ func AutoUpdate(currentVersion string) {
 
 	writeUpdateState(&updateState{LastChecked: time.Now(), LatestVer: latestVer})
 
-	ui.Status("ok", fmt.Sprintf("px0 has been updated to v%s", latestVer), "restart px0 to see the latest changes", 0, os.Stdout)
+	ui.Status("ok", fmt.Sprintf("BoomIDE has been updated to v%s", latestVer), "restart BoomIDE to see the latest changes", 0, os.Stdout)
 }
 
 // RunSelfUpdate implements px0 --update.
@@ -316,7 +316,7 @@ func RunSelfUpdate(currentVer string) error {
 
 	latestVer := strings.TrimPrefix(rel.TagName, "v")
 	if compareSemver(latestVer, currentVer) <= 0 {
-		ui.Status("ok", fmt.Sprintf("px0 is already up to date (v%s)", currentVer), "", 0, os.Stdout)
+		ui.Status("ok", fmt.Sprintf("BoomIDE is already up to date (v%s)", currentVer), "", 0, os.Stdout)
 		return nil
 	}
 
@@ -341,7 +341,7 @@ func RunSelfUpdate(currentVer string) error {
 		LatestVer:   latestVer,
 	})
 
-	ui.Status("ok", fmt.Sprintf("px0 successfully updated to v%s at %s", latestVer, execPath), "", 0, os.Stdout)
+	ui.Status("ok", fmt.Sprintf("BoomIDE successfully updated to v%s at %s", latestVer, execPath), "", 0, os.Stdout)
 	return nil
 }
 
@@ -353,16 +353,26 @@ func installUpdate(rel *githubRelease, latestVer, execPath string) error {
 	if runtime.GOOS == "windows" {
 		ext = ".exe"
 	}
-	expectedAsset := fmt.Sprintf("px0-%s-%s-%s%s", latestVer, runtime.GOOS, runtime.GOARCH, ext)
+	// Releases name the binary boomide-<ver>-<os>-<arch>; releases cut before
+	// the rename (and upstream px0) name it px0-<ver>-<os>-<arch>.
+	suffix := fmt.Sprintf("%s-%s-%s%s", latestVer, runtime.GOOS, runtime.GOARCH, ext)
+	expectedAsset := "boomide-" + suffix
+	legacyAsset := "px0-" + suffix
 
 	var downloadURL, checksumURL string
+	var legacyURL string
 	for _, asset := range rel.Assets {
 		switch asset.Name {
 		case expectedAsset:
 			downloadURL = asset.BrowserDownloadURL
+		case legacyAsset:
+			legacyURL = asset.BrowserDownloadURL
 		case "checksums.txt":
 			checksumURL = asset.BrowserDownloadURL
 		}
+	}
+	if downloadURL == "" && legacyURL != "" {
+		expectedAsset, downloadURL = legacyAsset, legacyURL
 	}
 	if downloadURL == "" {
 		// Fallback to standard github release download link pattern
@@ -380,7 +390,7 @@ func installUpdate(rel *githubRelease, latestVer, execPath string) error {
 	if err != nil {
 		// If directory is not writable, warn user about permissions
 		if os.IsPermission(err) {
-			return fmt.Errorf("permission denied writing to %s. Try running with 'sudo px0 --update'", dir)
+			return fmt.Errorf("permission denied writing to %s. Try running with 'sudo boomide --update'", dir)
 		}
 		// Try temp directory as fallback
 		tmpFile, err = os.CreateTemp("", "px0-update-*")
@@ -430,7 +440,7 @@ func installUpdate(rel *githubRelease, latestVer, execPath string) error {
 			// If cross-device link error, copy instead
 			if err := copyOrMove(tmpPath, execPath); err != nil {
 				if os.IsPermission(err) {
-					return fmt.Errorf("permission denied replacing %s. Try running with 'sudo px0 --update'", execPath)
+					return fmt.Errorf("permission denied replacing %s. Try running with 'sudo boomide --update'", execPath)
 				}
 				return fmt.Errorf("failed to replace binary %s: %w", execPath, err)
 			}

@@ -23,6 +23,8 @@ import (
 const (
 	defaultPoll = 1500 * time.Millisecond
 	wheelStep   = 3
+	hStep       = 8 // cells per h / l press
+	wheelHStep  = 4 // cells per sideways wheel notch
 )
 
 // messages
@@ -41,6 +43,15 @@ type (
 		fd  engine.FileDiff
 		err error
 	}
+)
+
+// divider names a pane edge the mouse is dragging.
+type divider int
+
+const (
+	noDivider   divider = iota
+	listDivider         // between the file list and the diff
+	colDivider          // between the old and new columns
 )
 
 // loaded is a file's diff prepared for display.
@@ -73,6 +84,12 @@ type Model struct {
 	items []filelist.Item
 	err   string
 
+	sz       sizes // pane widths the reviewer chose
+	divDrag  divider
+	listLong int // width of the longest file row, for sideways scrolling
+	fHScroll int // cells the file names are scrolled sideways
+	dHScroll int // cells the diff text is scrolled sideways
+
 	focus   keymap.Context
 	cursor  int // item index of the open file, -1 for none
 	fScroll int
@@ -100,6 +117,8 @@ type Model struct {
 	fv        *FileView // when set, the file list shows this instead of the working-tree changes
 	notice    notice    // the footer message, empty when none
 	noticeSeq int
+
+	navState
 }
 
 // New builds the model for cfg.
@@ -228,9 +247,7 @@ func (m *Model) update(msg tea.Msg) tea.Cmd {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		m.w, m.h = msg.Width, msg.Height
-		m.lay = computeLayout(m.w, m.h)
-		m.syncMode()
-		m.clampAll()
+		m.relayout()
 	case metaMsg:
 		m.meta = engine.Meta(msg)
 	case errMsg:
@@ -265,6 +282,11 @@ func (m *Model) update(msg tea.Msg) tea.Cmd {
 		return cmd
 	case noticeClearMsg:
 		m.clearNotice(msg.seq)
+	case RefreshMsg:
+		if msg.Notice != "" {
+			return tea.Batch(m.showNotice(NoticeMsg{Text: msg.Notice, Err: true}), m.loadChanges())
+		}
+		return m.loadChanges()
 	case pollMsg:
 		var cmd tea.Cmd
 		if m.curKey != nil && m.diffAns == m.diffSeq {

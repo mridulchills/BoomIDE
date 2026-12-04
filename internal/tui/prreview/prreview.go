@@ -187,7 +187,7 @@ func prContext(a *active) string {
 	line += ")"
 	if a.sess.Root != "" {
 		line += "\nPaths below are relative to the PR checkout " + a.sess.Root +
-			", a temporary read-only reference that px0 deletes when it leaves the PR"
+			", a temporary read-only reference that BoomIDE deletes when it leaves the PR"
 	} else {
 		line += "\nPaths below are in the PR's head version, which may differ from the local checkout"
 	}
@@ -307,12 +307,12 @@ func authStep(f engine.PRForge) string {
 	}
 	step := f.Hint
 	if f.CLI != "" {
-		step = "run `" + f.CLI + "` in a shell (px0 reads that login), or set GITHUB_TOKEN"
+		step = "run `" + f.CLI + "` in a shell (BoomIDE reads that login), or set GITHUB_TOKEN"
 	}
 	if step == "" {
 		step = "run `gh auth login`, or set GITHUB_TOKEN"
 	}
-	return fmt.Sprintf("This pull request is open read-only because px0 has no %s token.\n\nTo comment, review or merge: %s, then open the pull request again (R).", label, step)
+	return fmt.Sprintf("This pull request is open read-only because BoomIDE has no %s token.\n\nTo comment, review or merge: %s, then open the pull request again (R).", label, step)
 }
 
 // writable returns the open pull request, or the command that tells the

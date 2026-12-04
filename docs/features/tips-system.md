@@ -1,12 +1,12 @@
 # Tips & Tricks System
 
-px0 includes an interactive tips and tricks system designed to introduce developers to powerful keyboard shortcuts, Git workflows, review capabilities, and editor features without obstructing startup.
+BoomIDE includes an interactive tips and tricks system designed to introduce developers to powerful keyboard shortcuts, Git workflows, review capabilities, and editor features without obstructing startup.
 
 ---
 
 ## Overview & Architecture
 
-Unlike heavy IDEs that display large intrusive modals on startup, px0 loads tips asynchronously in the background.
+Unlike heavy IDEs that display large intrusive modals on startup, BoomIDE loads tips asynchronously in the background.
 
 - **Non-Intrusive Floating Widget**: Appears gently in the bottom-right corner after an initial delay (~1.8 seconds), presenting one tip at a time with previous/next navigation and automatic progression.
 - **Dedicated Tips Section in IDE**: An inspector tab labeled **Tips** (`#pane-right-tips`) displays all available tips in a searchable, filterable list directly alongside your code.
@@ -18,7 +18,7 @@ Unlike heavy IDEs that display large intrusive modals on startup, px0 loads tips
 
 ## How to Access Tips
 
-1. **Floating Tip Widget**: Automatically appears shortly after opening px0 unless permanently hidden. Use **‹** and **›** to browse tips one after another.
+1. **Floating Tip Widget**: Automatically appears shortly after opening BoomIDE unless permanently hidden. Use **‹** and **›** to browse tips one after another.
 2. **Help Button**: Click the question mark icon in the left bottom bar (beside the theme and settings buttons) to open the Tips inspector panel.
 3. **Inspector Tab**: Click the **Tips** tab in the right-side inspector header.
 4. **Command Palette**: Press **`Cmd/Ctrl + Shift + P`** and choose **Help: Tips & Tricks (All Tips)** or **Help: Show Tip**.
@@ -53,9 +53,9 @@ Each tip is a JSON object with the following fields:
    Run `npm run build` in `../web` to verify the Astro static site compiles cleanly.
 
 2. **Add to Built-in Fallbacks**:
-   Add the identical entry to `DEFAULT_TIPS` in `web/src/tips-util.js` within `px0` so the tip is available offline.
+   Add the identical entry to `DEFAULT_TIPS` in `web/src/tips-util.js` within `boomide` so the tip is available offline.
 
 3. **Verify and Rebuild**:
-   - Run `npm test` in `px0` to run the frontend unit tests.
+   - Run `npm test` in `boomide` to run the frontend unit tests.
    - Run `npm run check` and `npm run build` to rebuild `web/app.js`.
    - Run `go test ./...` and `make build`.
