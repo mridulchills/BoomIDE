@@ -118,6 +118,11 @@ func gitStatus(root string) map[string]string {
 // outside root's subtree (root may be a subdirectory of the repo).
 func repoRelKey(info gitInfo, root string) func(string) (string, bool) {
 	prefix := ""
+	// git reports the toplevel with symlinks resolved (macOS /var -> /private/var),
+	// so resolve root too before comparing.
+	if resolved, err := filepath.EvalSymlinks(root); err == nil {
+		root = resolved
+	}
 	if rel, err := filepath.Rel(info.toplevel, root); err == nil && rel != "." {
 		prefix = filepath.ToSlash(rel) + "/"
 	}

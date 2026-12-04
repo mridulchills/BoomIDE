@@ -1430,6 +1430,8 @@ func extractCodeUnderstanding(rel string, hunks []render.DiffHunk) *ReviewUnders
 		}
 	}
 
+	// Callers may replace this with a symbol-based summary.
+	und.Summary = fmt.Sprintf("+%d lines added", len(addedRows))
 	return und
 }
 
