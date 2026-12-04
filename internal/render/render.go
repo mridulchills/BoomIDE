@@ -424,7 +424,10 @@ func highlightLines(lexer chroma.Lexer, src string, want int) (out []string) {
 		return plainFallback(src, want)
 	}
 
-	it, err := lexer.Tokenise(nil, src)
+	// Lines are cut on '\n' only, as the line table and search count them.
+	// Chroma's default EnsureLF would turn a lone '\r' into a line break and
+	// shift every later line.
+	it, err := lexer.Tokenise(&chroma.TokeniseOptions{State: "root"}, src)
 	if err != nil {
 		return plainFallback(src, want)
 	}
