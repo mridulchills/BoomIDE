@@ -462,6 +462,7 @@ func TestSideKeysDoNotScroll(t *testing.T) {
 			t.Errorf("%s: side %v, scroll %d", k, h.m.dSide, h.m.dHScroll)
 		}
 	}
+	h.key("l") // map order above is random; pin the side before scrolling
 	h.key("shift+right")
 	if h.m.dSide != selection.New || h.m.dHScroll != hStep {
 		t.Errorf("shift+right: side %v, scroll %d", h.m.dSide, h.m.dHScroll)

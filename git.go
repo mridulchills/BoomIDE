@@ -97,7 +97,10 @@ func gitCmd(root string, args ...string) *exec.Cmd {
 }
 
 func gitCmdFor(info gitInfo, dir string, args ...string) *exec.Cmd {
-	full := make([]string, 0, len(args)+4)
+	full := make([]string, 0, len(args)+5)
+	// Background status refreshes must not take index.lock, or a concurrent
+	// add/commit fails with "Unable to create index.lock".
+	full = append(full, "--no-optional-locks")
 	if info.safeDir {
 		full = append(full, "-c", "safe.directory=*")
 	}
