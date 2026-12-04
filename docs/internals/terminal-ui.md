@@ -108,6 +108,9 @@ Later features add to the UI without editing core views:
   `herdr.Sink`.
 - **Notices.** A panel or action returns `app.Notify(text)` or
   `app.NotifyError(text)` to show a message in the footer for a few seconds.
+  A feature that changed what the app shows returns
+  `app.NoticeMsg{Text: text, Reload: true}` instead, which also re-reads the
+  workspace description and the open file's diff.
 - **Engine.** Everything the UI reads comes through `engine.Client`, so a
   different backend (or a fake) is a drop-in.
 
