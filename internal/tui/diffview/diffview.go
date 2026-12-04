@@ -228,6 +228,9 @@ func clip(s string, off, width int) string {
 	body := ""
 	if width > 0 {
 		body = ansi.Cut(s, start, start+width)
+		if ansi.StringWidth(body) > width {
+			body = " " + ansi.Cut(s, start+1, start+width)
+		}
 	}
 	if more && width >= 0 {
 		body += "›"

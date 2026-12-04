@@ -227,3 +227,24 @@ func TestHorizontalScroll(t *testing.T) {
 		}
 	}
 }
+
+func TestWideRuneAtTheLeftEdge(t *testing.T) {
+	th := theme.Mocha()
+	items := []Item{{Change: engine.Change{Path: "docs/日本abcdefghijklmnopqrstuvwxyz.md", Status: "M"}}}
+	long := Longest(items)
+	for w := 0; w < 45; w++ {
+		end := MaxScroll(long, w)
+		for off := 0; off <= end+2; off++ {
+			r := Render(items, Params{Width: w, Height: 1, Cursor: 0, Focused: true, HScroll: off}, th)[0]
+			if got := ansi.StringWidth(r); got != w {
+				t.Fatalf("w=%d off=%d: row is %d wide: %q", w, off, got, ansi.Strip(r))
+			}
+			if w >= fileHead+2 && strings.Contains(ansi.Strip(r), "›") != (off < end) {
+				t.Errorf("w=%d off=%d: continuation mark wrong: %q", w, off, ansi.Strip(r))
+			}
+		}
+	}
+	if r := ansi.Strip(Render(items, Params{Width: 15, Height: 1, Cursor: -1, HScroll: 2}, th)[0]); r != "  M ‹ abcdefgh›" {
+		t.Errorf("straddling rune = %q", r)
+	}
+}

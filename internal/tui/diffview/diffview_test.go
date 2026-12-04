@@ -497,6 +497,9 @@ func TestClipEdgeCases(t *testing.T) {
 		{"abc", 0, 0, ""},
 		{"abc", 5, 0, ""},
 		{"abcdefgh", 100, 4, "‹"},
+		{"日本abcdefgh", 2, 5, "‹ ab›"},
+		{"日本abcdefgh", 2, 3, "‹ ›"},
+		{"日本abcdefgh", 2, 10, "‹ abcdefgh"},
 	} {
 		if got := clip(c.s, c.off, c.w); got != c.want {
 			t.Errorf("clip(%q, %d, %d) = %q, want %q", c.s, c.off, c.w, got, c.want)
@@ -520,6 +523,38 @@ func TestWideRuneAtTheLeftEdge(t *testing.T) {
 					if ansi.StringWidth(r) != w {
 						t.Fatalf("w=%d off=%d unified=%v: row is %d wide: %q", w, off, unified, ansi.StringWidth(r), plain(r))
 					}
+				}
+			}
+		}
+	}
+}
+
+func TestWideRuneAtTheLeftEdgeOfHeaderAndNoteRows(t *testing.T) {
+	wide := "日本abcdefghijklmnopqrstuvwxyz0123456789"
+	code := []engine.Row{{Kind: engine.Context, OldLine: 1, NewLine: 1, Text: "x"}}
+	for _, m := range []*diffmodel.Model{
+		diffmodel.New(engine.FileDiff{Path: "f.go", Hunks: []engine.Hunk{{OldStart: 1, NewStart: 1, Section: wide, Rows: code}}}),
+		diffmodel.New(engine.FileDiff{Path: "f.go", Hunks: []engine.Hunk{{OldStart: 1, NewStart: 1, Rows: code}},
+			Notes: []engine.Note{{Line: 1, Kind: engine.NoteComment, Head: "@a", Lines: []string{wide}}}}),
+	} {
+		at := -1
+		for i, r := range m.Side {
+			if strings.Contains(r.Header+r.Note, "日本") {
+				at = i
+			}
+		}
+		if at < 0 {
+			t.Fatal("no header or note row holds the wide text")
+		}
+		for w := 20; w < 40; w++ {
+			end := MaxScroll(m, w, false, 0)
+			for off := 0; off <= end+2; off++ {
+				r := Render(m, Params{Width: w, Height: len(m.Side), HScroll: off, Cursor: -1}, th)[at]
+				if got := ansi.StringWidth(r); got != w {
+					t.Fatalf("w=%d off=%d: row is %d wide: %q", w, off, got, plain(r))
+				}
+				if more := strings.Contains(plain(r), "›"); more != (off < end) {
+					t.Errorf("w=%d off=%d: continuation mark %v, want %v: %q", w, off, more, off < end, plain(r))
 				}
 			}
 		}

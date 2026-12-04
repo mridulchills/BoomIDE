@@ -243,6 +243,9 @@ func file(c engine.Change, width, off int, cursor, focused bool, th theme.Theme)
 	view := ""
 	if avail > 0 {
 		view = ansi.Cut(body, start, start+avail)
+		if ansi.StringWidth(view) > avail {
+			view = theme.Paint(" ", nil, bg, false) + ansi.Cut(body, start+1, start+avail)
+		}
 	}
 	if more && avail >= 0 {
 		view += theme.Paint("›", th.Overlay, bg, false)
