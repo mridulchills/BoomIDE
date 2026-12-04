@@ -36,6 +36,24 @@ func TestFormatMessage(t *testing.T) {
 			want: "r.md:1-3\n````\n```go\nx\n```\n````\n",
 		},
 		{
+			name:    "context first, note after the reference",
+			sel:     selection.Selection{Path: "a.go", StartLine: 3, EndLine: 3, Text: "x", Context: "PR #7 (h -> main, head abc1234)\nPaths: /w", Note: "n"},
+			comment: "c",
+			want:    "PR #7 (h -> main, head abc1234)\nPaths: /w\na.go:3 (n)\n```\nx\n```\nc",
+		},
+		{
+			name:    "outdated comment: location and note, no code",
+			sel:     selection.Selection{Path: "a.go", StartLine: 12, EndLine: 12, Note: "outdated"},
+			comment: "@bob: why",
+			want:    "a.go:12 (outdated)\n@bob: why",
+		},
+		{
+			name:    "file reference has no line and no old-version label",
+			sel:     selection.Selection{Path: "a.go", Side: selection.Old, FileOnly: true},
+			comment: "c",
+			want:    "a.go\nc",
+		},
+		{
 			name:    "control characters and carriage returns are dropped, tabs kept",
 			sel:     selection.Selection{Path: "t\x1b.go", StartLine: 1, EndLine: 1, Text: "a\x1b[201~b\r\n\tc\x00"},
 			comment: "ok\x1b[201~\x07",

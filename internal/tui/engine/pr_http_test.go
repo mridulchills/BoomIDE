@@ -25,7 +25,7 @@ func TestPRHTTPReads(t *testing.T) {
 		fmt.Fprint(w, `{"prs":[{"number":7,"title":"Fix it","author":"ann","url":"https://github.com/o/r/pull/7","draft":true,"review":"approved"}],"more":true}`)
 	})
 	mux.HandleFunc("/api/pr/meta", func(w http.ResponseWriter, r *http.Request) {
-		fmt.Fprint(w, `{"number":7,"title":"Fix it","author":"ann","base":"main","head":"fix","state":"open","merged":false,
+		fmt.Fprint(w, `{"number":7,"title":"Fix it","author":"ann","base":"main","head":"fix","headOwner":"ana","state":"open","merged":false,
 			"writeAccess":true,"readOnly":false,"diffBaseWarning":"w","headSHA":"abc","url":"u"}`)
 	})
 	mux.HandleFunc("/api/meta", func(w http.ResponseWriter, r *http.Request) {
@@ -34,7 +34,7 @@ func TestPRHTTPReads(t *testing.T) {
 	mux.HandleFunc("/api/pr/existing-comments", func(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprint(w, `{"issueComments":[{"id":1,"body":"top"}],"reviewComments":[
 			{"id":5,"path":"a.go","line":3,"side":"RIGHT","author":"bob","body":"hm","url":"u5"},
-			{"id":6,"path":"a.go","line":2,"side":"LEFT","inReplyTo":5,"author":"ann","body":"re"}]}`)
+			{"id":6,"path":"a.go","line":2,"side":"LEFT","inReplyTo":5,"outdated":true,"commitId":"c2","originalCommitId":"c1","originalLine":4,"author":"ann","body":"re"}]}`)
 	})
 	mux.HandleFunc("/api/pr/comments", func(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprint(w, `{"comments":[{"id":9,"path":"b.go","line":4,"side":"LEFT","body":"draft"}]}`)
@@ -52,7 +52,7 @@ func TestPRHTTPReads(t *testing.T) {
 		t.Fatalf("List = %+v, %v", list, err)
 	}
 	info, err := c.Info(ctx)
-	want := PRInfo{Number: 7, Title: "Fix it", Author: "ann", URL: "u", Base: "main", Head: "fix", HeadSHA: "abc",
+	want := PRInfo{Number: 7, Title: "Fix it", Author: "ann", URL: "u", Base: "main", Head: "fix", HeadOwner: "ana", HeadSHA: "abc",
 		State: "open", WriteAccess: true, Warning: "w"}
 	if err != nil || info != want {
 		t.Fatalf("Info = %+v, %v", info, err)
@@ -68,8 +68,11 @@ func TestPRHTTPReads(t *testing.T) {
 	if cs[0] != (PRComment{ID: 5, Path: "a.go", Line: 3, Author: "bob", Body: "hm", URL: "u5"}) {
 		t.Errorf("comment 0 = %+v", cs[0])
 	}
-	if !cs[1].Old || cs[1].ReplyTo != 5 {
+	if !cs[1].Old || cs[1].ReplyTo != 5 || !cs[1].Outdated || cs[0].Outdated {
 		t.Errorf("comment 1 = %+v, want old side reply to 5", cs[1])
+	}
+	if cs[1].Commit != "c2" || cs[1].OriginalCommit != "c1" || cs[1].OriginalLine != 4 {
+		t.Errorf("comment 1 commits = %+v, want c2, c1 and original line 4", cs[1])
 	}
 	ds, err := c.Drafts(ctx)
 	if err != nil || len(ds) != 1 || ds[0] != (PRDraft{9, "b.go", 4, true, "draft"}) {

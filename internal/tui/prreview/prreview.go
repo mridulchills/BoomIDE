@@ -23,6 +23,7 @@ import (
 	"px0/internal/tui/app"
 	"px0/internal/tui/engine"
 	"px0/internal/tui/keymap"
+	"px0/internal/tui/selection"
 )
 
 // Actions this package registers, and the keys it binds them to.
@@ -59,7 +60,10 @@ type Opener interface {
 type Session struct {
 	Client engine.Client
 	API    engine.PRAPI
-	Close  func()
+	// Root is the directory the pull request is checked out in. Paths in the
+	// diff and in comments are relative to it; it is told to the agent.
+	Root  string
+	Close func()
 }
 
 // Config wires a Reviewer.
@@ -121,6 +125,9 @@ func (r *Reviewer) Extend(cfg *app.Config) {
 		cfg.Keys = keymap.Default()
 	}
 	r.keys = cfg.Keys
+	if cfg.Sink != nil {
+		cfg.Sink = &contextSink{r: r, next: cfg.Sink}
+	}
 	for _, b := range []keymap.Binding{
 		{Keys: []string{"R"}, Action: ActList, Context: keymap.Global, Help: "pull requests: list open ones, open one"},
 		{Keys: []string{"c"}, Action: ActComment, Context: keymap.Diff, Help: "PR: comment on the selected lines"},
@@ -145,6 +152,54 @@ func (r *Reviewer) Extend(cfg *app.Config) {
 		ActComments:       r.actComments,
 		ActFix:            r.actComments,
 	})
+}
+
+// contextSink adds the open pull request to every selection sent while one is
+// open: a path in a pull request means the pull request's checkout, not the
+// agent's own, and may be a different branch.
+type contextSink struct {
+	r    *Reviewer
+	next selection.Sink
+}
+
+// Send implements selection.Sink.
+func (s *contextSink) Send(sel selection.Selection, comment string) error {
+	if a := s.r.active(); a != nil && sel.Context == "" {
+		sel.Context = prContext(a)
+	}
+	return s.next.Send(sel, comment)
+}
+
+// prContext says which pull request, branches and commit a path belongs to,
+// where that version is checked out, and where a fix goes: px0's checkout is
+// removed when it leaves the pull request, so work done there is lost. The
+// head is named owner:branch, since a fork's branch is not in the base's clone.
+func prContext(a *active) string {
+	in := a.info
+	head := in.Head
+	if in.HeadOwner != "" {
+		head = in.HeadOwner + ":" + in.Head
+	}
+	line := fmt.Sprintf("PR #%d (%s -> %s", in.Number, head, in.Base)
+	if sha := shortSHA(in.HeadSHA); sha != "" {
+		line += ", head " + sha
+	}
+	line += ")"
+	if a.sess.Root != "" {
+		line += "\nPaths below are relative to the PR checkout " + a.sess.Root +
+			", a temporary read-only reference that px0 deletes when it leaves the PR"
+	} else {
+		line += "\nPaths below are in the PR's head version, which may differ from the local checkout"
+	}
+	return line + "\nMake any fix on the head branch " + head + " in your own checkout"
+}
+
+// shortSHA abbreviates a commit to the 7 characters git shows.
+func shortSHA(sha string) string {
+	if len(sha) > 7 {
+		return sha[:7]
+	}
+	return sha
 }
 
 // Active returns the pull request under review, if any.
@@ -181,7 +236,7 @@ func (r *Reviewer) Open(ctx context.Context, url string, progress func(string)) 
 	if err != nil {
 		return fail(err)
 	}
-	a := &active{info: info, sess: sess, store: newStore(sess.API)}
+	a := &active{info: info, sess: sess, store: newStore(sess.API, info.HeadSHA)}
 	if f, err := sess.API.Forge(ctx); err == nil {
 		a.forge = f
 	}

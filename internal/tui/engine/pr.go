@@ -34,6 +34,7 @@ type PRInfo struct {
 	URL         string
 	Base        string // the branch it merges into
 	Head        string // the branch it comes from
+	HeadOwner   string // owner of the repository Head is in: a fork's, not the base's
 	HeadSHA     string
 	State       string
 	Merged      bool
@@ -53,16 +54,25 @@ type PRForge struct {
 }
 
 // PRComment is a review comment already posted on the pull request, anchored
-// to one line of one file.
+// to one line of one file. Line is 0 for a comment on the whole file.
 type PRComment struct {
-	ID      int64
-	Path    string
-	Line    int
-	Old     bool // the line is on the old side of the diff
-	ReplyTo int64
-	Author  string
-	Body    string
-	URL     string
+	ID   int64
+	Path string
+	Line int
+	Old  bool // the line is on the old side of the diff
+	// Outdated: the line was changed after the comment was written, so Line
+	// is its number in the commit the comment was made on, not in the head.
+	Outdated bool
+	// Commit is the commit the forge counts a non-outdated Line in;
+	// OriginalCommit and OriginalLine are where the comment was written.
+	// All are empty when the forge does not say.
+	Commit         string
+	OriginalCommit string
+	OriginalLine   int
+	ReplyTo        int64
+	Author         string
+	Body           string
+	URL            string
 }
 
 // PRDraft is a review comment that has not been submitted yet. The engine

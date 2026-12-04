@@ -123,6 +123,7 @@ func (p *PRHTTP) Info(ctx context.Context) (PRInfo, error) {
 		Author      string `json:"author"`
 		Base        string `json:"base"`
 		Head        string `json:"head"`
+		HeadOwner   string `json:"headOwner"`
 		State       string `json:"state"`
 		Merged      bool   `json:"merged"`
 		WriteAccess bool   `json:"writeAccess"`
@@ -135,7 +136,7 @@ func (p *PRHTTP) Info(ctx context.Context) (PRInfo, error) {
 		return PRInfo{}, err
 	}
 	return PRInfo{Number: r.Number, Title: StripControl(r.Title), Author: StripControl(r.Author), URL: StripControl(r.URL),
-		Base: StripControl(r.Base), Head: StripControl(r.Head), HeadSHA: StripControl(r.HeadSHA), State: StripControl(r.State),
+		Base: StripControl(r.Base), Head: StripControl(r.Head), HeadOwner: StripControl(r.HeadOwner), HeadSHA: StripControl(r.HeadSHA), State: StripControl(r.State),
 		Merged: r.Merged, ReadOnly: r.ReadOnly, WriteAccess: r.WriteAccess, Warning: StripControl(r.Warning)}, nil
 }
 
@@ -168,14 +169,18 @@ func (p *PRHTTP) Forge(ctx context.Context) (PRForge, error) {
 func (p *PRHTTP) Comments(ctx context.Context) ([]PRComment, error) {
 	var r struct {
 		Review []struct {
-			ID        int64  `json:"id"`
-			Path      string `json:"path"`
-			Line      int    `json:"line"`
-			Side      string `json:"side"`
-			InReplyTo int64  `json:"inReplyTo"`
-			Author    string `json:"author"`
-			Body      string `json:"body"`
-			URL       string `json:"url"`
+			ID         int64  `json:"id"`
+			Path       string `json:"path"`
+			Line       int    `json:"line"`
+			Side       string `json:"side"`
+			InReplyTo  int64  `json:"inReplyTo"`
+			Outdated   bool   `json:"outdated"`
+			Commit     string `json:"commitId"`
+			OrigCommit string `json:"originalCommitId"`
+			OrigLine   int    `json:"originalLine"`
+			Author     string `json:"author"`
+			Body       string `json:"body"`
+			URL        string `json:"url"`
 		} `json:"reviewComments"`
 	}
 	if err := p.call(ctx, http.MethodGet, "/api/pr/existing-comments", nil, nil, &r); err != nil {
@@ -183,7 +188,8 @@ func (p *PRHTTP) Comments(ctx context.Context) ([]PRComment, error) {
 	}
 	out := make([]PRComment, len(r.Review))
 	for i, c := range r.Review {
-		out[i] = PRComment{ID: c.ID, Path: StripControl(c.Path), Line: c.Line, Old: strings.EqualFold(c.Side, "LEFT"),
+		out[i] = PRComment{ID: c.ID, Path: StripControl(c.Path), Line: c.Line, Old: strings.EqualFold(c.Side, "LEFT"), Outdated: c.Outdated,
+			Commit: StripControl(c.Commit), OriginalCommit: StripControl(c.OrigCommit), OriginalLine: c.OrigLine,
 			ReplyTo: c.InReplyTo, Author: StripControl(c.Author), Body: StripControl(c.Body), URL: StripControl(c.URL)}
 	}
 	return out, nil
