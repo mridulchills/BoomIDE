@@ -54,8 +54,6 @@ func runTUI(args []string) {
 	// Git actions always act on the local repository.
 	local := engine.NewHTTP(baseURL, nil)
 	sw := engine.NewSwitch(local)
-	client := engine.NewHTTP(baseURL, nil)
-	sw := engine.NewSwitch(client)
 	reviewer := prreview.New(prreview.Config{
 		Switch: sw,
 		Local:  engine.NewPRHTTP(baseURL, nil),
