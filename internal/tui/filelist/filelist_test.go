@@ -133,9 +133,9 @@ func TestRender(t *testing.T) {
 	if r := ansi.Strip(Render(items, Params{Width: 30, Height: 2, Scroll: 1, Cursor: -1}, th)[0]); !strings.Contains(r, "a.go") {
 		t.Errorf("scrolled = %q", r)
 	}
-	// Truncated long names get an ellipsis.
+	// Long names show a continuation mark.
 	long := []Item{{Change: engine.Change{Path: "x/" + strings.Repeat("n", 50) + ".go", Status: "M"}}}
-	if r := ansi.Strip(Render(long, Params{Width: 20, Height: 1, Cursor: -1}, th)[0]); !strings.Contains(r, "…") {
+	if r := ansi.Strip(Render(long, Params{Width: 20, Height: 1, Cursor: -1}, th)[0]); !strings.Contains(r, "›") {
 		t.Errorf("long name = %q", r)
 	}
 }
@@ -179,5 +179,72 @@ func BenchmarkRender(b *testing.B) {
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
 		Render(items, Params{Width: 40, Height: 50, Scroll: 1000, Cursor: 1010, Focused: true}, th)
+	}
+}
+
+func TestHorizontalScroll(t *testing.T) {
+	th := theme.Mocha()
+	items := []Item{{Change: engine.Change{Path: "internal/deeply/nested/dir/" + strings.Repeat("n", 30) + ".go", Status: "M"}}}
+	long := Longest(items)
+	if long != 30+3+2+len("internal/deeply/nested/dir") {
+		t.Fatalf("Longest = %d", long)
+	}
+	if got := MaxScroll(long, 24); got != long-20 {
+		t.Errorf("MaxScroll = %d", got)
+	}
+	if MaxScroll(long, 200) != 0 || MaxScroll(0, 24) != 0 {
+		t.Error("nothing to scroll when everything fits")
+	}
+	at := func(off int) string {
+		r := Render(items, Params{Width: 24, Height: 1, Cursor: -1, HScroll: off}, th)[0]
+		if w := ansi.StringWidth(r); w != 24 {
+			t.Fatalf("off=%d row is %d wide", off, w)
+		}
+		return ansi.Strip(r)
+	}
+	if r := at(0); !strings.HasSuffix(r, "›") || strings.Contains(r, "‹") || !strings.HasPrefix(r, "  M nnn") {
+		t.Errorf("start = %q", r)
+	}
+	if r := at(10); !strings.HasPrefix(r, "  M ‹") || !strings.HasSuffix(r, "›") {
+		t.Errorf("middle = %q", r)
+	}
+	end := at(MaxScroll(long, 24))
+	if strings.Contains(end, "›") || !strings.Contains(end, "dir") || !strings.HasPrefix(end, "  M ‹") {
+		t.Errorf("end = %q", end)
+	}
+	// The status letter never scrolls away, and headings stay put.
+	hs := []Item{{Header: true, Group: engine.Unstaged, Count: 1}, items[0]}
+	if r := ansi.Strip(Render(hs, Params{Width: 24, Height: 2, Cursor: -1, HScroll: 15}, th)[0]); !strings.Contains(r, "Unstaged") {
+		t.Errorf("heading scrolled: %q", r)
+	}
+	for w := 0; w < 8; w++ { // tiny panels must not panic or overflow
+		for _, off := range []int{0, 3, 99} {
+			for _, r := range Render(items, Params{Width: w, Height: 1, Cursor: 0, HScroll: off}, th) {
+				if ansi.StringWidth(r) != w {
+					t.Errorf("w=%d off=%d row is %d wide", w, off, ansi.StringWidth(r))
+				}
+			}
+		}
+	}
+}
+
+func TestWideRuneAtTheLeftEdge(t *testing.T) {
+	th := theme.Mocha()
+	items := []Item{{Change: engine.Change{Path: "docs/日本abcdefghijklmnopqrstuvwxyz.md", Status: "M"}}}
+	long := Longest(items)
+	for w := 0; w < 45; w++ {
+		end := MaxScroll(long, w)
+		for off := 0; off <= end+2; off++ {
+			r := Render(items, Params{Width: w, Height: 1, Cursor: 0, Focused: true, HScroll: off}, th)[0]
+			if got := ansi.StringWidth(r); got != w {
+				t.Fatalf("w=%d off=%d: row is %d wide: %q", w, off, got, ansi.Strip(r))
+			}
+			if w >= fileHead+2 && strings.Contains(ansi.Strip(r), "›") != (off < end) {
+				t.Errorf("w=%d off=%d: continuation mark wrong: %q", w, off, ansi.Strip(r))
+			}
+		}
+	}
+	if r := ansi.Strip(Render(items, Params{Width: 15, Height: 1, Cursor: -1, HScroll: 2}, th)[0]); r != "  M ‹ abcdefgh›" {
+		t.Errorf("straddling rune = %q", r)
 	}
 }

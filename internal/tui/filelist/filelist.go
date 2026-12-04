@@ -133,6 +133,7 @@ type Params struct {
 	Scroll  int
 	Cursor  int // item index of the selected file, or -1
 	Focused bool
+	HScroll int // cells the file names are scrolled sideways
 }
 
 // Render returns Params.Height rows, each exactly Params.Width cells wide.
@@ -146,7 +147,7 @@ func Render(items []Item, p Params, th theme.Theme) []string {
 		case items[i].Header:
 			out = append(out, header(items[i], p.Width, th))
 		default:
-			out = append(out, file(items[i].Change, p.Width, i == p.Cursor, p.Focused, th))
+			out = append(out, file(items[i].Change, p.Width, p.HScroll, i == p.Cursor, p.Focused, th))
 		}
 	}
 	return out
@@ -179,7 +180,37 @@ func StatusColor(st string, th theme.Theme) color.Color {
 	return th.Yellow
 }
 
-func file(c engine.Change, width int, cursor, focused bool, th theme.Theme) string {
+// fileHead is the fixed part of a file row: two spaces and the status letter.
+const fileHead = 4
+
+// bodyWidth is the cells a file row's name and directory take.
+func bodyWidth(c engine.Change) int {
+	w := ansi.StringWidth(path.Base(c.Path))
+	if dir := path.Dir(c.Path); dir != "." {
+		w += 2 + ansi.StringWidth(dir)
+	}
+	return w
+}
+
+// Longest is the width in cells of the longest file name and directory, the
+// text a panel scrolls sideways through.
+func Longest(items []Item) int {
+	longest := 0
+	for _, it := range items {
+		if !it.Header {
+			longest = max(longest, bodyWidth(it.Change))
+		}
+	}
+	return longest
+}
+
+// MaxScroll is the furthest a panel of the given width can scroll sideways
+// when its longest row is longest cells wide (see Longest).
+func MaxScroll(longest, width int) int {
+	return max(longest-(width-fileHead), 0)
+}
+
+func file(c engine.Change, width, off int, cursor, focused bool, th theme.Theme) string {
 	bg := th.Mantle
 	if cursor {
 		bg = th.Surface0
@@ -192,18 +223,34 @@ func file(c engine.Change, width int, cursor, focused bool, th theme.Theme) stri
 		st = "M"
 	}
 	head := theme.Paint("  "+st+" ", StatusColor(st, th), bg, true)
-	room := width - 4
+	room := width - fileHead
 	if room <= 0 {
 		return pad(ansi.Truncate(head, width, ""), width, bg, th)
 	}
-	name := path.Base(c.Path)
-	dir := path.Dir(c.Path)
-	nameT := ansi.Truncate(name, room, "…")
-	body := theme.Paint(nameT, th.Text, bg, cursor)
-	if left := room - ansi.StringWidth(nameT) - 2; dir != "." && left > 1 {
-		body += theme.Paint("  "+ansi.Truncate(dir, left, "…"), th.Overlay, bg, false)
+	body := theme.Paint(path.Base(c.Path), th.Text, bg, cursor)
+	if dir := path.Dir(c.Path); dir != "." {
+		body += theme.Paint("  "+dir, th.Overlay, bg, false)
 	}
-	return pad(head+body, width, bg, th)
+	total := bodyWidth(c)
+	lead, start, avail := "", max(off, 0), room
+	if off > 0 {
+		lead, start, avail = theme.Paint("‹", th.Overlay, bg, false), off+1, room-1
+	}
+	more := total > start+avail
+	if more {
+		avail--
+	}
+	view := ""
+	if avail > 0 {
+		view = ansi.Cut(body, start, start+avail)
+		if ansi.StringWidth(view) > avail {
+			view = theme.Paint(" ", nil, bg, false) + ansi.Cut(body, start+1, start+avail)
+		}
+	}
+	if more && avail >= 0 {
+		view += theme.Paint("›", th.Overlay, bg, false)
+	}
+	return pad(head+lead+view, width, bg, th)
 }
 
 // Locate returns the item under row y of the panel, if it is a file.

@@ -112,6 +112,15 @@ Press `?` for the keys; see [docs/internals/terminal-ui.md](docs/internals/termi
 Inside herdr, `boomide herdr toggle` opens it beside a coding agent, and `a` types the
 selected code plus a comment into that agent's prompt.
 
+In a narrow pane, long lines scroll sideways: shift+left and shift+right move
+the focused pane, `0` returns to column 0, and shift+wheel or a trackpad's
+horizontal swipe scrolls the pane under the pointer. A dim `‹` or `›` marks text
+hidden on that side. The old and new diff columns scroll together. `<`/`>`
+narrow and widen the file list, `-`/`=` move the divider between the old and new
+columns, and `ctrl+b` hides or shows the file list; dragging either divider with
+the mouse does the same.
+
+In `px0 tui`, `R` lists the repository's open GitHub pull requests (Enter opens
 In `boomide tui`, `R` lists the repository's open GitHub pull requests (Enter opens
 one), or pass a pull request URL to open it directly. In a pull request:
 `c` comments on the selected lines, `C` lists the review comments and your

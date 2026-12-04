@@ -75,7 +75,7 @@ func (p *helpPanel) View(width, height int, th theme.Theme) []string {
 			lines = append(lines, ansi.Truncate(row, width, "…"))
 		}
 	}
-	lines = append(lines, "", theme.Paint("Mouse: click a file, wheel to scroll, drag over diff lines to select.", th.Subtext, nil, false))
+	lines = append(lines, "", theme.Paint("Mouse: click a file, wheel to scroll (shift+wheel sideways), drag over diff lines to select, drag a divider to resize.", th.Subtext, nil, false))
 	p.total, p.page = len(lines), height
 	if len(lines) > height {
 		p.offset = min(p.offset, len(lines)-height)

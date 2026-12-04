@@ -38,12 +38,16 @@ func (m *Model) render() string {
 	rows = append(rows, m.header())
 
 	list := filelist.Render(m.items, filelist.Params{
-		Width: m.lay.listW, Height: m.lay.bodyH, Scroll: m.fScroll, Cursor: m.cursor, Focused: m.focus == keymap.Files,
+		Width: m.lay.listW, Height: m.lay.bodyH, Scroll: m.fScroll, Cursor: m.cursor, Focused: m.focus == keymap.Files, HScroll: m.fHScroll,
 	}, m.th)
 	right := m.rightPane()
 	sep := theme.Paint("│", m.th.Surface1, m.th.Base, false)
 	for y := 0; y < m.lay.bodyH; y++ {
-		rows = append(rows, list[y]+sep+right[y])
+		if m.lay.hasList() {
+			rows = append(rows, list[y]+sep+right[y])
+		} else {
+			rows = append(rows, right[y])
+		}
 	}
 	rows = append(rows, m.footer())
 
@@ -79,7 +83,7 @@ func (m *Model) header() string {
 
 func (m *Model) footer() string {
 	th := m.th
-	hints := " q quit · ? help · tab focus · v " + map[bool]string{true: "split view", false: "unified view"}[m.effUni]
+	hints := " q quit · ? help · tab focus · v " + map[bool]string{true: "split view", false: "unified view"}[m.effUni] + " · shift+←/→ scroll · < > size"
 	right := ""
 	switch {
 	case m.notice.Text != "":
