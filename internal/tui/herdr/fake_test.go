@@ -25,12 +25,12 @@ func TestFake(t *testing.T) {
 	if err := f.SendText("w1:p1", "t"); err != nil || f.Texts["w1:p1"][0] != "t" {
 		t.Errorf("SendText: %v %v", err, f.Texts)
 	}
-	if err := f.Focus("w1:p1", "w1:p2"); err != nil || f.Focused != "w1:p2" {
+	if err := f.Focus(a.ID); err != nil || f.Focused != a.ID {
 		t.Errorf("Focus: %v %q", err, f.Focused)
 	}
-	f.Next = map[string][]string{"w1:p1": {"w1:p2"}}
-	if err := f.Focus("w1:p2", "w1:p1"); err == nil || f.Focused != "w1:p2" {
-		t.Errorf("Focus between panes that are not neighbors: %v %q", err, f.Focused)
+	var he *Error
+	if err := f.Focus("w1:p9"); !errors.As(err, &he) || he.Code != CodePaneNotFound || f.Focused != a.ID {
+		t.Errorf("Focus of a missing pane: %v %q", err, f.Focused)
 	}
 	if err := f.Notify("px0", "body"); err != nil || f.Calls[len(f.Calls)-1] != "Notify px0 body" {
 		t.Errorf("Notify: %v %q", err, f.Calls)
@@ -46,7 +46,7 @@ func TestFake(t *testing.T) {
 	if _, err := f.Split("p", ""); err != boom {
 		t.Error("Split should fail")
 	}
-	for name, err := range map[string]error{"Run": f.Run("p", ""), "SendText": f.SendText("p", ""), "Focus": f.Focus("p", "q"), "Notify": f.Notify("t", "b")} {
+	for name, err := range map[string]error{"Run": f.Run("p", ""), "SendText": f.SendText("p", ""), "Focus": f.Focus("q"), "Notify": f.Notify("t", "b")} {
 		if err != boom {
 			t.Errorf("%s should fail", name)
 		}

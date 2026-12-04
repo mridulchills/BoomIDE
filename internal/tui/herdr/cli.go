@@ -1,12 +1,14 @@
 package herdr
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
+	"net"
 	"os/exec"
 	"strings"
 	"time"
@@ -25,13 +27,61 @@ type Runner func(args ...string) ([]byte, error)
 //	herdr pane split <from> --direction right --ratio 0.5 --focus [--cwd <dir>]
 //	herdr pane run <pane> <command>
 //	herdr pane send-text <pane> <text>
-//	herdr pane neighbor --pane <from> --direction <dir>
-//	herdr pane focus --pane <from> --direction <dir>
 //	herdr notification show <title> --body <text>
-type CLI struct{ run Runner }
+//
+// herdr's command line cannot focus a pane by id (pane focus moves by
+// direction, agent focus takes only agents), so Focus sends the socket request
+// pane.focus through s.
+type CLI struct {
+	run  Runner
+	sock Socket
+}
 
-// NewCLI returns a Client that runs commands through r.
-func NewCLI(r Runner) *CLI { return &CLI{run: r} }
+// NewCLI returns a Client that runs commands through r and sends socket
+// requests through s.
+func NewCLI(r Runner, s Socket) *CLI { return &CLI{run: r, sock: s} }
+
+// Socket sends one request to herdr's API socket and returns the result of its
+// answer. An error answer is returned as an *Error.
+type Socket func(method string, params any) (json.RawMessage, error)
+
+// UnixSocket talks to the herdr API socket at path, normally the one named by
+// HERDR_SOCKET_PATH inside herdr. An empty path fails each request.
+func UnixSocket(path string) Socket {
+	return func(method string, params any) (json.RawMessage, error) {
+		if path == "" {
+			return nil, errors.New("herdr socket not found: HERDR_SOCKET_PATH is not set; run px0 inside herdr")
+		}
+		req, err := json.Marshal(map[string]any{"id": "px0", "method": method, "params": params})
+		if err != nil {
+			return nil, err
+		}
+		conn, err := net.DialTimeout("unix", path, commandTimeout)
+		if err != nil {
+			return nil, fmt.Errorf("herdr socket %s: %w", path, err)
+		}
+		defer conn.Close()
+		_ = conn.SetDeadline(time.Now().Add(commandTimeout))
+		if _, err := conn.Write(append(req, '\n')); err != nil {
+			return nil, fmt.Errorf("herdr %s: %w", method, err)
+		}
+		line, err := bufio.NewReader(conn).ReadBytes('\n')
+		if err != nil && len(line) == 0 {
+			return nil, fmt.Errorf("herdr %s: no answer: %w", method, err)
+		}
+		var v struct {
+			Result json.RawMessage
+			Error  struct{ Code, Message string }
+		}
+		if err := json.Unmarshal(line, &v); err != nil {
+			return nil, fmt.Errorf("herdr %s: unreadable answer: %w", method, err)
+		}
+		if v.Error.Code != "" {
+			return nil, &Error{Code: v.Error.Code, Message: v.Error.Message}
+		}
+		return v.Result, nil
+	}
+}
 
 // commandTimeout bounds one herdr command so a hung server cannot hang px0.
 const commandTimeout = 10 * time.Second
@@ -154,27 +204,11 @@ func (c *CLI) SendText(pane, text string) error {
 	return c.call(nil, "pane", "send-text", pane, text)
 }
 
-// Focus implements Client. herdr focuses by direction, so it finds the
-// direction in which to is the neighbor of from.
-func (c *CLI) Focus(from, to string) error {
-	for _, dir := range []string{"right", "left", "down", "up"} {
-		var v struct {
-			Result struct {
-				Neighbor struct {
-					// Absent when no pane lies in that direction; pane_id is
-					// the pane the question was about.
-					PaneID string `json:"neighbor_pane_id"`
-				}
-			}
-		}
-		if err := c.call(&v, "pane", "neighbor", "--pane", from, "--direction", dir); err != nil {
-			return err
-		}
-		if v.Result.Neighbor.PaneID == to {
-			return c.call(nil, "pane", "focus", "--pane", from, "--direction", dir)
-		}
-	}
-	return notNextTo(from, to)
+// Focus implements Client. It focuses the pane by id, wherever it is in the
+// tab.
+func (c *CLI) Focus(pane string) error {
+	_, err := c.sock("pane.focus", map[string]string{"pane_id": pane})
+	return err
 }
 
 // Notify implements Client.

@@ -18,7 +18,7 @@ func runHerdr(args []string) {
 		fatal(err)
 	}
 	bin := herdrBin(os.Getenv)
-	if err := herdrCommand(args, os.Getenv, herdr.NewCLI(herdr.ExecRunner(bin)), exe, os.Stderr); err != nil {
+	if err := herdrCommand(args, os.Getenv, herdr.NewCLI(herdr.ExecRunner(bin), herdr.UnixSocket(os.Getenv("HERDR_SOCKET_PATH"))), exe, os.Stderr); err != nil {
 		fatal(err)
 	}
 }

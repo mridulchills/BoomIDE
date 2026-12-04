@@ -1,9 +1,14 @@
 package herdr
 
 import (
+	"bufio"
+	"encoding/json"
 	"errors"
+	"io"
+	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -35,15 +40,6 @@ const (
 	splitJSON    = `{"result":{"pane":{"cwd":"/r","pane_id":"w1:p3","tab_id":"w1:t1"},"type":"pane_info"}}`
 )
 
-// neighborJSON is herdr's answer to `pane neighbor --pane from`: pane_id is
-// always from, neighbor_pane_id is there only when a pane is in that direction.
-func neighborJSON(from, id string) string {
-	if id == "" {
-		return `{"result":{"neighbor":{"direction":"x","pane_id":"` + from + `"},"type":"pane_neighbor"}}`
-	}
-	return `{"result":{"neighbor":{"direction":"x","neighbor_pane_id":"` + id + `","pane_id":"` + from + `"},"type":"pane_neighbor"}}`
-}
-
 func TestCLICommands(t *testing.T) {
 	s := &scripted{answers: map[string]string{
 		"pane list":                      paneListJSON,
@@ -54,7 +50,7 @@ func TestCLICommands(t *testing.T) {
 		"pane send-text w1:p1 hello":                                      ``,
 		"notification show px0 --body -boom":                              `{"result":{}}`,
 	}}
-	c := NewCLI(s.run)
+	c := NewCLI(s.run, nil)
 
 	panes, err := c.Panes()
 	if err != nil || len(panes) != 2 || panes[1] != (Pane{ID: "w1:p2", TabID: "w1:t1", CWD: "/r/x"}) {
@@ -97,7 +93,7 @@ func TestCLINotifyPassesBodyAsSeparateArgument(t *testing.T) {
 		got = append([]string(nil), args...)
 		return []byte(`{"result":{}}`), nil
 	}
-	if err := NewCLI(run).Notify("px0", "-pane w1:p4 is not next to pane w1:p1"); err != nil {
+	if err := NewCLI(run, nil).Notify("px0", "-pane w1:p4 is not next to pane w1:p1"); err != nil {
 		t.Fatal(err)
 	}
 	want := []string{"notification", "show", "px0", "--body", "-pane w1:p4 is not next to pane w1:p1"}
@@ -106,41 +102,107 @@ func TestCLINotifyPassesBodyAsSeparateArgument(t *testing.T) {
 	}
 }
 
-func TestCLIFocusFindsTheDirection(t *testing.T) {
-	// From p2, p1 is on the left: right, then left are tried.
-	s := &scripted{answers: map[string]string{
-		"pane neighbor --pane w1:p2 --direction right": neighborJSON("w1:p2", ""),
-		"pane neighbor --pane w1:p2 --direction left":  neighborJSON("w1:p2", "w1:p1"),
-		"pane focus --pane w1:p2 --direction left":     `{"result":{}}`,
-	}}
-	if err := NewCLI(s.run).Focus("w1:p2", "w1:p1"); err != nil {
+// recordingSocket answers every request with result and records the requests.
+type recordingSocket struct {
+	got []string
+	err error
+}
+
+func (r *recordingSocket) send(method string, params any) (json.RawMessage, error) {
+	b, _ := json.Marshal(params)
+	r.got = append(r.got, method+" "+string(b))
+	return json.RawMessage(`{}`), r.err
+}
+
+func TestCLIFocusesByPaneID(t *testing.T) {
+	r := &recordingSocket{}
+	s := &scripted{}
+	if err := NewCLI(s.run, r.send).Focus("w1:p3"); err != nil {
 		t.Fatal(err)
 	}
-	want := "pane neighbor --pane w1:p2 --direction right|pane neighbor --pane w1:p2 --direction left|pane focus --pane w1:p2 --direction left"
-	if got := strings.Join(s.ran, "|"); got != want {
-		t.Errorf("ran %q", got)
+	if want := []string{`pane.focus {"pane_id":"w1:p3"}`}; !slices.Equal(r.got, want) {
+		t.Errorf("requests = %q, want %q", r.got, want)
+	}
+	if len(s.ran) != 0 {
+		t.Errorf("Focus ran herdr commands %q; it needs only the socket", s.ran)
+	}
+}
+
+// serveOnce answers the first request on a new unix socket with answer and
+// sends the request it read on the returned channel.
+func serveOnce(t *testing.T, answer string) (path string, req <-chan string) {
+	t.Helper()
+	dir, err := os.MkdirTemp("", "px0h")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	path = filepath.Join(dir, "s")
+	l, err := net.Listen("unix", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { l.Close() })
+	ch := make(chan string, 1)
+	go func() {
+		conn, err := l.Accept()
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		line, _ := bufio.NewReader(conn).ReadString('\n')
+		ch <- line
+		io.WriteString(conn, answer)
+	}()
+	return path, ch
+}
+
+func TestUnixSocket(t *testing.T) {
+	path, req := serveOnce(t, `{"id":"px0","result":{"type":"pane_info"}}`+"\n")
+	res, err := UnixSocket(path)("pane.focus", map[string]string{"pane_id": "w1:p3"})
+	if err != nil || string(res) != `{"type":"pane_info"}` {
+		t.Fatalf("result = %s, err = %v", res, err)
+	}
+	if got, want := <-req, `{"id":"px0","method":"pane.focus","params":{"pane_id":"w1:p3"}}`+"\n"; got != want {
+		t.Errorf("request = %q, want %q", got, want)
 	}
 
-	// No direction reaches the pane.
-	s = &scripted{answers: map[string]string{}}
-	for _, d := range []string{"right", "left", "down", "up"} {
-		s.answers["pane neighbor --pane w1:p2 --direction "+d] = neighborJSON("w1:p2", "")
+	path, _ = serveOnce(t, `{"id":"px0","error":{"code":"pane_not_found","message":"pane w1:p9 not found"}}`+"\n")
+	var he *Error
+	if _, err := UnixSocket(path)("pane.focus", map[string]string{"pane_id": "w1:p9"}); !errors.As(err, &he) || he.Code != CodePaneNotFound {
+		t.Errorf("error answer = %v", err)
 	}
-	if err := NewCLI(s.run).Focus("w1:p2", "w1:p9"); err == nil || !strings.Contains(err.Error(), "not next to") {
-		t.Errorf("err = %v", err)
+
+	path, _ = serveOnce(t, "not json\n")
+	if _, err := UnixSocket(path)("ping", nil); err == nil || !strings.Contains(err.Error(), "unreadable") {
+		t.Errorf("garbage answer = %v", err)
+	}
+
+	path, _ = serveOnce(t, "")
+	if _, err := UnixSocket(path)("ping", nil); err == nil || !strings.Contains(err.Error(), "no answer") {
+		t.Errorf("closed without answer = %v", err)
+	}
+
+	if _, err := UnixSocket("")("ping", nil); err == nil || !strings.Contains(err.Error(), "HERDR_SOCKET_PATH") {
+		t.Errorf("no path = %v", err)
+	}
+	if _, err := UnixSocket(filepath.Join(t.TempDir(), "none"))("ping", nil); err == nil || !strings.Contains(err.Error(), "herdr socket") {
+		t.Errorf("no listener = %v", err)
+	}
+	if _, err := UnixSocket("x")("ping", make(chan int)); err == nil {
+		t.Error("unencodable params should fail")
 	}
 }
 
 func TestCLIErrors(t *testing.T) {
 	boom := errors.New("boom")
 	failing := func(cmd string) *CLI {
-		return NewCLI((&scripted{errs: map[string]error{cmd: boom}}).run)
+		return NewCLI((&scripted{errs: map[string]error{cmd: boom}}).run, nil)
 	}
 	garbage := NewCLI((&scripted{answers: map[string]string{
 		"pane list": "not json", "pane process-info --pane p": "x",
 		"pane split p --direction right --ratio 0.5 --focus": `{"result":{"pane":{}}}`,
-		"pane neighbor --pane p --direction right":           "x",
-	}}).run)
+	}}).run, nil)
 
 	if _, err := failing("pane list").Panes(); err != boom {
 		t.Errorf("Panes err = %v", err)
@@ -166,11 +228,8 @@ func TestCLIErrors(t *testing.T) {
 	if err := failing("pane send-text p x").SendText("p", "x"); err != boom {
 		t.Errorf("SendText err = %v", err)
 	}
-	if err := failing("pane neighbor --pane p --direction right").Focus("p", "q"); err != boom {
+	if err := NewCLI(nil, (&recordingSocket{err: boom}).send).Focus("p"); err != boom {
 		t.Errorf("Focus err = %v", err)
-	}
-	if err := garbage.Focus("p", "q"); err == nil {
-		t.Error("Focus garbage should fail")
 	}
 }
 
@@ -214,7 +273,7 @@ func TestExecRunner(t *testing.T) {
 }
 
 func BenchmarkCLIPanes(b *testing.B) {
-	c := NewCLI((&scripted{answers: map[string]string{"pane list": paneListJSON}}).run)
+	c := NewCLI((&scripted{answers: map[string]string{"pane list": paneListJSON}}).run, nil)
 	for b.Loop() {
 		if _, err := c.Panes(); err != nil {
 			b.Fatal(err)
