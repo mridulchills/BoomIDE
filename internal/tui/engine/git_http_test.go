@@ -50,7 +50,7 @@ func (r *recorder) post(mux *http.ServeMux, path string, status int, body string
 func TestPostEndpoints(t *testing.T) {
 	rec := &recorder{}
 	mux := http.NewServeMux()
-	for _, p := range []string{"/api/git/stage", "/api/git/unstage", "/api/git/hunk", "/api/git/commit", "/api/git/push"} {
+	for _, p := range []string{"/api/git/stage", "/api/git/unstage", "/api/git/hunk", "/api/tui/commit", "/api/git/push"} {
 		rec.post(mux, p, 200, `{"ok":true}`)
 	}
 	rec.post(mux, "/api/git/pull", 200, `{"ok":true,"message":"pulled the latest changes"}`)
@@ -80,7 +80,7 @@ func TestPostEndpoints(t *testing.T) {
 		`/api/git/stage {"path":"a.go"}`,
 		`/api/git/unstage {"path":"b.go"}`,
 		`/api/git/hunk {"action":"unstage","hunk":"@@ -1 +1 @@\n-x\n+y","path":"a.go"}`,
-		`/api/git/commit {"message":"feat: x\n\nbody"}`,
+		`/api/tui/commit {"message":"feat: x\n\nbody"}`,
 		`/api/git/push {}`,
 		`/api/git/pull {}`,
 	}
@@ -146,7 +146,7 @@ func TestSuggestMessage(t *testing.T) {
 	var polls int
 	rec := &recorder{}
 	mux := http.NewServeMux()
-	rec.post(mux, "/api/git/commit-message", 200, `{"id":7,"running":true}`)
+	rec.post(mux, "/api/tui/commit-message", 200, `{"id":7,"running":true}`)
 	mux.HandleFunc("/api/agent/job", func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Query().Get("id") != "7" {
 			t.Errorf("job id = %q", r.URL.Query().Get("id"))
@@ -180,7 +180,7 @@ func TestSuggestMessageFailures(t *testing.T) {
 	}
 	for _, tc := range cases {
 		mux := http.NewServeMux()
-		(&recorder{}).post(mux, "/api/git/commit-message", 200, `{"id":1}`)
+		(&recorder{}).post(mux, "/api/tui/commit-message", 200, `{"id":1}`)
 		mux.HandleFunc("/api/agent/job", func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, tc.job) })
 		_, err := serve(t, mux).SuggestMessage(context.Background())
 		if err == nil || !strings.Contains(err.Error(), tc.want) {
@@ -190,7 +190,7 @@ func TestSuggestMessageFailures(t *testing.T) {
 
 	// Falls back to the log when stdout is empty.
 	mux := http.NewServeMux()
-	(&recorder{}).post(mux, "/api/git/commit-message", 200, `{"id":1}`)
+	(&recorder{}).post(mux, "/api/tui/commit-message", 200, `{"id":1}`)
 	mux.HandleFunc("/api/agent/job", func(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprint(w, `{"running":false,"log":"\"fix: x\""}`)
 	})
@@ -200,19 +200,19 @@ func TestSuggestMessageFailures(t *testing.T) {
 
 	// The start itself failing (no agent configured) and a failing poll.
 	mux = http.NewServeMux()
-	(&recorder{}).post(mux, "/api/git/commit-message", 400, `{"error":"no coding agent selected"}`)
+	(&recorder{}).post(mux, "/api/tui/commit-message", 400, `{"error":"no coding agent selected"}`)
 	if _, err := serve(t, mux).SuggestMessage(context.Background()); err == nil || err.Error() != "no coding agent selected" {
 		t.Errorf("start error = %v", err)
 	}
 	mux = http.NewServeMux()
-	(&recorder{}).post(mux, "/api/git/commit-message", 200, `{"id":1}`)
+	(&recorder{}).post(mux, "/api/tui/commit-message", 200, `{"id":1}`)
 	if _, err := serve(t, mux).SuggestMessage(context.Background()); err == nil {
 		t.Error("poll against a missing endpoint succeeded")
 	}
 
 	// Cancelling while the job runs returns promptly.
 	mux = http.NewServeMux()
-	(&recorder{}).post(mux, "/api/git/commit-message", 200, `{"id":1}`)
+	(&recorder{}).post(mux, "/api/tui/commit-message", 200, `{"id":1}`)
 	mux.HandleFunc("/api/agent/job", func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, `{"running":true}`) })
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Millisecond)
 	defer cancel()
@@ -469,7 +469,7 @@ func TestGitFake(t *testing.T) {
 
 func BenchmarkSuggestPoll(b *testing.B) {
 	mux := http.NewServeMux()
-	mux.HandleFunc("/api/git/commit-message", func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, `{"id":1}`) })
+	mux.HandleFunc("/api/tui/commit-message", func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, `{"id":1}`) })
 	mux.HandleFunc("/api/agent/job", func(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprint(w, `{"running":false,"stdout":"feat: x"}`)
 	})

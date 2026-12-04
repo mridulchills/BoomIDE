@@ -80,7 +80,7 @@ func (h *HTTP) ApplyHunk(ctx context.Context, path, hunk string, action HunkActi
 
 // Commit implements Git.
 func (h *HTTP) Commit(ctx context.Context, message string) error {
-	return h.post(ctx, "/api/git/commit", map[string]string{"message": message}, nil)
+	return h.post(ctx, "/api/tui/commit", map[string]string{"message": message}, nil)
 }
 
 // Push implements Git. The engine never forces outside a PR session, and the
@@ -106,7 +106,7 @@ func (h *HTTP) SuggestMessage(ctx context.Context) (string, error) {
 	var job struct {
 		ID int64 `json:"id"`
 	}
-	if err := h.post(ctx, "/api/git/commit-message", nil, &job); err != nil {
+	if err := h.post(ctx, "/api/tui/commit-message", nil, &job); err != nil {
 		return "", err
 	}
 	for {

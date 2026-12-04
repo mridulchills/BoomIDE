@@ -25,16 +25,20 @@ over px0's existing JSON API:
 | Contents of an untracked file (rendered all-added) | `/api/raw` |
 | A staged file's diff (index against `HEAD`) and an unstaged file's diff (working tree against the index) | `/api/tui/diff?side=staged\|unstaged` (new, read-only) |
 | Stage or unstage a whole file; stage or unstage one hunk patch | `/api/git/stage`, `/api/git/unstage`, `/api/git/hunk` |
-| AI commit message (an agent job, polled) and the commit | `/api/git/commit-message` + `/api/agent/job`, `/api/git/commit` |
+| AI commit message (an agent job, polled) and the commit, both refused with 409 when nothing is staged | `/api/tui/commit-message` (new) + `/api/agent/job`, `/api/tui/commit` (new) |
 | Push (never forced) and pull (fast-forward only) | `/api/git/push`, `/api/git/pull` |
 | Commits ahead of the tracking branch, a commit's files, its details, one file's diff in it | `/api/unpushed`, `/api/commitfiles`, `/api/commitdetail`, `/api/diff?ref=<sha>` |
 | The current branch against the default branch | `/api/tui/branch` (new, read-only), then `/api/diff?base=<merge-base>&ref=<head>` per file |
 
 Every state-changing call is a JSON `POST` carrying the engine's own address in
 its `Origin` header, which is what the engine's `localPost` check requires.
-The two `/api/tui/*` endpoints are the only engine additions; they live in
-`tui_api.go` with a one-line registration in `server.go`, because no existing
-endpoint gave a per-side index diff or a merge-base comparison.
+The four `/api/tui/*` endpoints are the only engine additions. The read-only
+two live in `tui_api.go`, because no existing endpoint gave a per-side index
+diff or a merge-base comparison. The commit two live in `tui_commit.go` and
+reuse the browser's commit and prompt code, but they never stage: the browser's
+`/api/git/commit` and `/api/git/commit-message` run `git add -A` when the index
+is empty, and the TUI's file list can lag the index, so `px0 tui` commits only
+what the reviewer staged. One line in `server.go` registers all four.
 
 The in-process loopback choice keeps the UI free of engine internals (the
 engine is `package main` and could not be imported anyway), needs no second
@@ -108,10 +112,12 @@ Each package has a small surface and tests plus a benchmark (`make verify`).
     instead.
   - `P` pushes (never forced) and `U` pulls (fast-forward only, never merges);
     the footer shows progress and git's own error text on failure. Git never
-    prompts on the terminal: `px0 tui` sets `GIT_TERMINAL_PROMPT=0` and, unless
-    `GIT_SSH_COMMAND` is already set, `GIT_SSH_COMMAND='ssh -o BatchMode=yes'`,
-    so a missing credential or ssh passphrase fails with git's error instead
-    of drawing over the UI.
+    prompts on the terminal: `px0 tui` sets `GIT_TERMINAL_PROMPT=0` and
+    `GIT_SSH_COMMAND='ssh -o BatchMode=yes'`, so a missing credential or ssh
+    passphrase fails with git's error instead of drawing over the UI. An ssh
+    you chose is left alone: when `GIT_SSH_COMMAND` or `GIT_SSH` is set, or the
+    repository's git config sets `core.sshCommand`, `GIT_SSH_COMMAND` is not
+    set, since it would override your choice.
   - `L` in the file list lists the commits the branch is ahead of its
     upstream. `⏎` on one opens its files in the normal file list, each with
     the diff that commit made. `l` keeps its usual meaning.

@@ -80,7 +80,8 @@ type Git interface {
 	// SuggestMessage has the configured coding agent write a commit message for
 	// what is staged. It blocks until the agent finishes or ctx ends.
 	SuggestMessage(ctx context.Context) (string, error)
-	// Commit commits what is staged with message.
+	// Commit commits what is staged with message. Neither it nor
+	// SuggestMessage stages anything: with an empty index both fail.
 	Commit(ctx context.Context, message string) error
 
 	// Push publishes the current branch (never forced). Pull fast-forwards it

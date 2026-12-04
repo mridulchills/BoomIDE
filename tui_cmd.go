@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"strings"
 	"time"
 
 	"px0/internal/tui"
@@ -32,7 +33,7 @@ func runTUI(args []string) {
 		fatal(err)
 	}
 	ui.Quiet = true // the screen belongs to the TUI
-	disableGitPrompts()
+	disableGitPrompts(root)
 
 	baseURL, stop, err := startTUIEngine(root)
 	if err != nil {
@@ -70,12 +71,20 @@ func parseTUIArgs(args []string, out io.Writer) (dir, origin string, err error) 
 
 // disableGitPrompts makes git, and the ssh it runs, fail with an error instead
 // of asking for a password or passphrase on the terminal the TUI is drawing on.
-// A GIT_SSH_COMMAND the user set is left alone.
-func disableGitPrompts() {
+// An ssh the user chose for root (GIT_SSH_COMMAND, GIT_SSH or core.sshCommand)
+// is left alone, since GIT_SSH_COMMAND would override it.
+func disableGitPrompts(root string) {
 	os.Setenv("GIT_TERMINAL_PROMPT", "0")
-	if _, ok := os.LookupEnv("GIT_SSH_COMMAND"); !ok {
-		os.Setenv("GIT_SSH_COMMAND", "ssh -o BatchMode=yes")
+	if _, ok := os.LookupEnv("GIT_SSH_COMMAND"); ok {
+		return
 	}
+	if _, ok := os.LookupEnv("GIT_SSH"); ok {
+		return
+	}
+	if out, _ := gitCmd(root, "config", "--get", "core.sshCommand").Output(); strings.TrimSpace(string(out)) != "" {
+		return
+	}
+	os.Setenv("GIT_SSH_COMMAND", "ssh -o BatchMode=yes")
 }
 
 // startTUIEngine serves the engine for root on a loopback ephemeral port and
