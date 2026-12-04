@@ -233,13 +233,11 @@ How it fits together:
   then merges. A pull request that cannot merge (conflicts, behind, blocked,
   draft, closed, merged) is refused with the reason.
 - **Comments panel.** `C` lists the posted review comments and the drafts,
-  the cursor on the one nearest the selection; `d` deletes a draft. It needs
-  no agent.
+  the cursor on the one nearest the selection; `d` deletes a draft.
 - **Fix with agent.** `f` opens the same panel, where Enter or `f` builds a
-  `selection.Selection` for the highlighted comment's file and line. It calls
-  `SendToAgent(sel, comment) error` on the host if the host has it (checked by
-  type assertion, so `Host` is unchanged); otherwise the footer says "agent
-  integration not available".
+  `selection.Selection` for the highlighted comment's file and line and hands
+  it, with the comment, to `Host.SendToAgent`: the same herdr hand-off as `a`
+  (see Sending to the agent). If the send fails, the error stays in the panel.
 
 Keys: `R` list (any view), `c` comment on the selection (diff), `C` comments
 and drafts, `A` approve, `X` request changes, `M` merge, `f` fix with agent.

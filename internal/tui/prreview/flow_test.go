@@ -9,6 +9,7 @@ import (
 
 	"px0/internal/tui/engine"
 	"px0/internal/tui/keymap"
+	"px0/internal/tui/selection"
 )
 
 func TestListAndOpenPullRequest(t *testing.T) {
@@ -449,19 +450,25 @@ func TestMergeErrorsAreShown(t *testing.T) {
 	h2.wantNoScreen("Merge #7")
 }
 
-func TestFixNeedsTheAgentIntegration(t *testing.T) {
+func TestFixSendsTheCommentToTheAgent(t *testing.T) {
 	w := newWorld()
 	h := newHarness(t, w)
 	h.key("f")
 	h.wantScreen("not reviewing a pull request")
-	h.openPR()
-	// The real Model has no SendToAgent until the herdr task lands.
-	h.key("f")
-	h.wantScreen("agent integration not available")
 	h.wantNoScreen("Review comments on")
+	h.openPR()
+	h.key("f")
+	h.wantScreen("Review comments on #7", "a.go:2", "@bob", "f/enter send to agent")
+	h.key("enter")
+	h.wantScreen("Sent a.go:2 to the agent")
+	h.wantNoScreen("Review comments on")
+	want := selection.Selection{Path: "a.go", Side: selection.New, StartLine: 2, EndLine: 2, Text: "func A() {}"}
+	if len(h.sink.sels) != 1 || h.sink.sels[0] != want || h.sink.comments[0] != "@bob: why not return an error?" {
+		t.Errorf("sink got %+v %q", h.sink.sels, h.sink.comments)
+	}
 }
 
-func TestCommentsPanelOpensWithoutTheAgent(t *testing.T) {
+func TestCommentsPanelListsAndDeletesDrafts(t *testing.T) {
 	w := newWorld()
 	h := newHarness(t, w)
 	h.key("C")
@@ -473,14 +480,9 @@ func TestCommentsPanelOpensWithoutTheAgent(t *testing.T) {
 	if _, err := a.store.addDraft(context.Background(), engine.PRDraft{Path: "a.go", Line: 3, Body: "my draft"}); err != nil {
 		t.Fatal(err)
 	}
-	// The real Model has no SendToAgent, yet C lists the comments and drafts.
+	// C lists the comments and drafts.
 	h.key("C")
 	h.wantScreen("Review comments on #7", "a.go:2", "@bob", "why not return an error?", "a.go:3", "draft", "my draft", "d delete draft")
-	h.wantNoScreen("send to agent")
-
-	// Enter cannot hand a comment off without the agent; nothing is read or sent.
-	h.key("enter")
-	h.wantScreen("Review comments on #7", "agent integration not available")
 
 	// d deletes the draft.
 	h.key("j", "d")

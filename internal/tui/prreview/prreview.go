@@ -23,7 +23,6 @@ import (
 	"px0/internal/tui/app"
 	"px0/internal/tui/engine"
 	"px0/internal/tui/keymap"
-	"px0/internal/tui/selection"
 )
 
 // Actions this package registers, and the keys it binds them to.
@@ -72,13 +71,6 @@ type Config struct {
 	Local engine.PRAPI
 	// Opener opens a pull request.
 	Opener Opener
-}
-
-// agentSender is what the app host gains when the agent integration is
-// present. It is checked by type assertion so this package depends on no
-// version of the Host interface that has it.
-type agentSender interface {
-	SendToAgent(sel selection.Selection, comment string) error
 }
 
 // active is the pull request under review.
@@ -151,7 +143,7 @@ func (r *Reviewer) Extend(cfg *app.Config) {
 		ActRequestChanges: func(h app.Host) tea.Cmd { return r.actSubmit(h, engine.VerdictRequestChanges) },
 		ActMerge:          r.actMerge,
 		ActComments:       r.actComments,
-		ActFix:            r.actFix,
+		ActFix:            r.actComments,
 	})
 }
 
@@ -250,14 +242,7 @@ func (r *Reviewer) listAPI() engine.PRAPI {
 
 // ---------------------------------------------------------------- actions
 
-func noticeErr(text string) tea.Cmd {
-	return func() tea.Msg { return app.NoticeMsg{Text: text, Err: true} }
-}
-
-const (
-	notReviewing = "not reviewing a pull request: press R to open one"
-	noAgent      = "agent integration not available"
-)
+const notReviewing = "not reviewing a pull request: press R to open one"
 
 // authStep is the exact thing to do when the engine has no forge token.
 func authStep(f engine.PRForge) string {
@@ -280,7 +265,7 @@ func authStep(f engine.PRForge) string {
 func (r *Reviewer) writable(h app.Host) (*active, tea.Cmd) {
 	a := r.active()
 	if a == nil {
-		return nil, noticeErr(notReviewing)
+		return nil, app.NotifyError(notReviewing)
 	}
 	if a.info.ReadOnly {
 		r.message.set("Read-only", authStep(a.forge))
@@ -302,7 +287,7 @@ func (r *Reviewer) actComment(h app.Host) tea.Cmd {
 	}
 	sel := h.Selection()
 	if sel.Empty() {
-		return noticeErr("select lines first (V, or drag with the mouse), then press c")
+		return app.NotifyError("select lines first (V, or drag with the mouse), then press c")
 	}
 	r.comment.start(sel)
 	h.OpenPanel(panelComment)
@@ -331,23 +316,12 @@ func (r *Reviewer) actMerge(h app.Host) tea.Cmd {
 func (r *Reviewer) actComments(h app.Host) tea.Cmd {
 	a := r.active()
 	if a == nil {
-		return noticeErr(notReviewing)
+		return app.NotifyError(notReviewing)
 	}
-	_, fix := h.(agentSender)
 	cur, _ := h.Current()
-	r.comments.start(a, cur.Path, h.Selection(), fix)
+	r.comments.start(a, cur.Path, h.Selection())
 	h.OpenPanel(panelComments)
 	return nil
-}
-
-func (r *Reviewer) actFix(h app.Host) tea.Cmd {
-	if r.active() == nil {
-		return noticeErr(notReviewing)
-	}
-	if _, ok := h.(agentSender); !ok {
-		return noticeErr(noAgent)
-	}
-	return r.actComments(h)
 }
 
 // overlayKey resolves a key in the overlay context, so panels move and close

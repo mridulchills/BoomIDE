@@ -436,11 +436,6 @@ func TestExtendKeepsWhatIsThere(t *testing.T) {
 
 // ---------------------------------------------------------------- the agent hand-off
 
-// bareHost is a Host without the agent hand-off.
-type bareHost struct{ agentHost }
-
-func (b *bareHost) asHost() app.Host { return struct{ app.Host }{b} }
-
 func TestFixHandsTheCommentToTheAgent(t *testing.T) {
 	w := newWorld()
 	w.prAPI.Existing = append(w.prAPI.Existing, engine.PRComment{ID: 6, Path: "a.go", Line: 1, Old: true, Author: "cy", Body: "what was here?"})
@@ -453,7 +448,7 @@ func TestFixHandsTheCommentToTheAgent(t *testing.T) {
 	h.openPR()
 	host := &agentHost{}
 
-	if cmd := h.rv.actFix(host); cmd != nil {
+	if cmd := h.rv.actComments(host); cmd != nil {
 		t.Fatal("opening the list needs no command")
 	}
 	if !reflect.DeepEqual(host.opened, []string{panelComments}) {
@@ -507,7 +502,7 @@ func TestFixErrorsAndEdges(t *testing.T) {
 	h := newHarness(t, w)
 	h.openPR()
 	host := &agentHost{err: errors.New("no pane")}
-	h.rv.actFix(host)
+	h.rv.actComments(host)
 	p := h.rv.comments
 
 	msg := p.Update(keyMsg("enter"), host)()
@@ -530,27 +525,8 @@ func TestFixErrorsAndEdges(t *testing.T) {
 		t.Errorf("text = %q", got)
 	}
 
-	// The host lost its agent integration between opening the list and sending.
-	bare := &bareHost{}
-	p.busy = false
-	cmd := p.handOff(textMsg{item: entry{path: "a.go", line: 2}}, bare.asHost())
-	if n, ok := cmd().(app.NoticeMsg); !ok || !n.Err || n.Text != "agent integration not available" {
-		t.Errorf("notice = %+v", n)
-	}
-	if bare.closed != 1 {
-		t.Error("the panel should close")
-	}
-
-	// Without the integration the key explains itself and opens nothing.
-	cmd = h.rv.actFix(bare.asHost())
-	if n, ok := cmd().(app.NoticeMsg); !ok || !n.Err || n.Text != "agent integration not available" {
-		t.Errorf("notice = %+v", n)
-	}
-	if len(bare.opened) != 0 {
-		t.Errorf("opened = %v", bare.opened)
-	}
 	h.rv.Leave()
-	if n, ok := h.rv.actFix(host)().(app.NoticeMsg); !ok || !n.Err || n.Text != notReviewing {
+	if n, ok := h.rv.actComments(host)().(app.NoticeMsg); !ok || !n.Err || n.Text != notReviewing {
 		t.Errorf("notice = %+v", n)
 	}
 }
@@ -573,16 +549,16 @@ func TestCommentsPanelDraftsAndNavigation(t *testing.T) {
 	p := h.rv.comments
 
 	// The cursor starts on the comment under the selected lines.
-	p.start(a, "a.go", selection.Selection{Path: "a.go", StartLine: 3, EndLine: 4}, true)
+	p.start(a, "a.go", selection.Selection{Path: "a.go", StartLine: 3, EndLine: 4})
 	if p.items[p.cursor].body != "my draft" {
 		t.Errorf("cursor on %+v", p.items[p.cursor])
 	}
 	// Else on the first comment of the open file.
-	p.start(a, "b.go", selection.Selection{}, true)
+	p.start(a, "b.go", selection.Selection{})
 	if p.items[p.cursor].path != "b.go" {
 		t.Errorf("cursor on %+v", p.items[p.cursor])
 	}
-	p.start(a, "a.go", selection.Selection{}, true)
+	p.start(a, "a.go", selection.Selection{})
 	if p.cursor != 0 {
 		t.Errorf("cursor = %d", p.cursor)
 	}
@@ -661,7 +637,7 @@ func TestCommentsPanelScrollsLongLists(t *testing.T) {
 		a.store.posted = append(a.store.posted, engine.PRComment{ID: int64(i), Path: "f.go", Line: i, Author: "a", Body: fmt.Sprintf("comment %d", i)})
 	}
 	p := &commentsPanel{r: New(Config{})}
-	p.start(a, "f.go", selection.Selection{}, true)
+	p.start(a, "f.go", selection.Selection{})
 	host := &agentHost{}
 	for range 30 {
 		p.Update(keyMsg("j"), host)
@@ -779,12 +755,6 @@ func TestListCursorWindowAndLongTitles(t *testing.T) {
 	}
 	h.wantScreen("#1 ")
 	h.send(keyMsg("ctrl+c")) // ctrl+c still quits the program through the panel
-}
-
-func TestNoticeCommandsCarryTheirText(t *testing.T) {
-	if n, ok := noticeErr("bad")().(app.NoticeMsg); !ok || !n.Err || n.Text != "bad" {
-		t.Errorf("noticeErr = %+v", n)
-	}
 }
 
 func BenchmarkStoreNotesFor(b *testing.B) {

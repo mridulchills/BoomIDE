@@ -43,13 +43,12 @@ type entry struct {
 func (e entry) ref() string { return fmt.Sprintf("%s:%d", e.path, e.line) }
 
 // commentsPanel lists the pull request's review comments and drafts. d deletes
-// a draft; when the host has the agent integration, Enter or f hands the
-// highlighted comment and its code location to the agent.
+// a draft; Enter or f hands the highlighted comment and its code location to
+// the agent.
 type commentsPanel struct {
 	r      *Reviewer
 	seq    int
 	a      *active
-	fix    bool // the host can hand a comment to the agent
 	items  []entry
 	cursor int
 	scroll int
@@ -61,11 +60,10 @@ func (*commentsPanel) ID() string { return panelComments }
 
 // start fills the list and puts the cursor on the comment nearest what the
 // reviewer is looking at: one on the selected lines, else the first in the open
-// file, else the first. fix says whether Enter and f may hand a comment to
-// the agent.
-func (p *commentsPanel) start(a *active, path string, sel selection.Selection, fix bool) {
+// file, else the first.
+func (p *commentsPanel) start(a *active, path string, sel selection.Selection) {
 	p.seq++
-	p.a, p.fix, p.busy, p.err = a, fix, false, ""
+	p.a, p.busy, p.err = a, false, ""
 	posted, drafts := a.store.all()
 	p.items = p.items[:0]
 	for _, c := range posted {
@@ -120,7 +118,7 @@ func (p *commentsPanel) Update(msg tea.Msg, h app.Host) tea.Cmd {
 // refill rebuilds the rows after a draft went away, keeping the cursor in range.
 func (p *commentsPanel) refill() {
 	cur := p.cursor
-	p.start(p.a, "", selection.Selection{}, p.fix)
+	p.start(p.a, "", selection.Selection{})
 	p.cursor = min(cur, max(len(p.items)-1, 0))
 }
 
@@ -145,10 +143,6 @@ func (p *commentsPanel) key(k tea.KeyPressMsg, h app.Host) tea.Cmd {
 	it := p.items[p.cursor]
 	switch k.String() {
 	case "enter", "f":
-		if !p.fix {
-			p.err = noAgent
-			return nil
-		}
 		if it.draft {
 			p.err = "a draft is not on GitHub yet: submit the review first, or press d to delete it"
 			return nil
@@ -207,21 +201,15 @@ func lineText(ctx context.Context, cl engine.Client, it entry) string {
 }
 
 // handOff builds the selection for the comment's file and line and gives it,
-// with the comment, to the agent. The agent integration is the host's
-// SendToAgent method; without it nothing is sent.
+// with the comment, to the agent through the host's SendToAgent.
 func (p *commentsPanel) handOff(m textMsg, h app.Host) tea.Cmd {
 	p.busy = false
-	agent, ok := h.(agentSender)
-	if !ok {
-		h.ClosePanel()
-		return noticeErr(noAgent)
-	}
 	side := selection.New
 	if m.item.old {
 		side = selection.Old
 	}
 	sel := selection.Selection{Path: m.item.path, Side: side, StartLine: m.item.line, EndLine: m.item.line, Text: m.text}
-	if err := agent.SendToAgent(sel, m.item.who+": "+m.item.body); err != nil {
+	if err := h.SendToAgent(sel, m.item.who+": "+m.item.body); err != nil {
 		p.err = "agent: " + err.Error()
 		return nil
 	}
@@ -269,10 +257,7 @@ func (p *commentsPanel) View(width, height int, th theme.Theme) []string {
 	if p.err != "" {
 		lines = append(lines, "", theme.Paint(ansi.Truncate(p.err, width, "…"), th.Red, nil, false))
 	}
-	hint := "j/k move · d delete draft · esc close"
-	if p.fix {
-		hint = "j/k move · f/enter send to agent · d delete draft · esc close"
-	}
+	hint := "j/k move · f/enter send to agent · d delete draft · esc close"
 	if p.busy {
 		hint = "working…"
 	}

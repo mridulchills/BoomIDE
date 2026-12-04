@@ -24,7 +24,20 @@ type harness struct {
 	m    *app.Model
 	rv   *Reviewer
 	sw   *engine.Switch
+	sink *recordSink
 	msgs chan tea.Msg
+}
+
+// recordSink is the app's agent Sink: it records what the real Model hands on.
+type recordSink struct {
+	sels     []selection.Selection
+	comments []string
+}
+
+func (s *recordSink) Send(sel selection.Selection, comment string) error {
+	s.sels = append(s.sels, sel)
+	s.comments = append(s.comments, comment)
+	return nil
 }
 
 // world is everything a test needs to look at after driving the UI.
@@ -113,9 +126,10 @@ func newHarness(t *testing.T, w *world) *harness {
 	t.Helper()
 	sw := engine.NewSwitch(w.local)
 	rv := New(Config{Switch: sw, Local: w.localAPI, Opener: w.opener})
-	cfg := app.Config{Engine: sw, PollInterval: -1}
+	sink := &recordSink{}
+	cfg := app.Config{Engine: sw, PollInterval: -1, Sink: sink}
 	rv.Extend(&cfg)
-	h := &harness{t: t, m: app.New(cfg), rv: rv, sw: sw, msgs: make(chan tea.Msg, 64)}
+	h := &harness{t: t, m: app.New(cfg), rv: rv, sw: sw, sink: sink, msgs: make(chan tea.Msg, 64)}
 	t.Cleanup(h.m.Close)
 	t.Cleanup(rv.Close)
 	h.send(tea.WindowSizeMsg{Width: 120, Height: 30})
@@ -262,8 +276,7 @@ func (h *harness) selectLines(down int) {
 	}
 }
 
-// agentHost is a Host with the agent hand-off the real app gains from the
-// integration task.
+// agentHost is a Host that records what it is asked to send to the agent.
 type agentHost struct {
 	sentSel selection.Selection
 	sentMsg string
