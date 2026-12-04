@@ -70,14 +70,14 @@ func (s *Switch) Subscribe(ctx context.Context) (<-chan Update, error) {
 		return nil, err
 	}
 	out := make(chan Update, 1)
-	go s.forward(ctx, out, inner, cancel, in, gen, swapped)
+	go s.forward(ctx, out, cancel, in, gen, swapped)
 	return out, nil
 }
 
 // forward relays updates from in to out. When the switch is swapped it
 // cancels the old stream and subscribes to the new client; updates still in
 // flight from the old one are dropped.
-func (s *Switch) forward(ctx context.Context, out chan<- Update, inner context.Context, cancel context.CancelFunc,
+func (s *Switch) forward(ctx context.Context, out chan<- Update, cancel context.CancelFunc,
 	in <-chan Update, gen int, swapped <-chan struct{}) {
 	defer close(out)
 	for {
@@ -89,6 +89,7 @@ func (s *Switch) forward(ctx context.Context, out chan<- Update, inner context.C
 			cancel()
 			var c Client
 			c, gen, swapped = s.view()
+			var inner context.Context
 			inner, cancel = context.WithCancel(ctx)
 			var err error
 			if in, err = c.Subscribe(inner); err != nil {

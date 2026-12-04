@@ -1,9 +1,9 @@
 # Terminal UI (`px0 tui`)
 
-`px0 tui [directory]` reviews a repository's changes inside a terminal pane
-instead of a browser window: a changed-files list on the left, a color-coded
-diff on the right. It is built for reading what a coding agent changed and
-moving around the code; it never edits files.
+`px0 tui [directory | pr-url]` reviews a repository's changes, or a GitHub pull
+request, inside a terminal pane instead of a browser window: a changed-files
+list on the left, a color-coded diff on the right. It is built for reading what
+a coding agent changed and moving around the code; it never edits files.
 
 The terminal UI is a client of the same engine the browser UI uses. It lives
 entirely under `internal/tui/` plus three small command files (`tui_cmd.go`,
