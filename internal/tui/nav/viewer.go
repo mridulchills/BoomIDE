@@ -226,6 +226,9 @@ func (v *viewer) key(k tea.KeyPressMsg, h app.Host) tea.Cmd {
 		if v.origin != "" {
 			h.OpenPanel(v.origin)
 		}
+		if v.origin == finderID {
+			return v.hb.finder.resume()
+		}
 		return nil
 	case ViewDown:
 		return v.moveTo(v.cur + 1)
