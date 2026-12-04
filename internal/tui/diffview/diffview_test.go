@@ -322,3 +322,42 @@ func TestCursorOnHunkHeaderIsDrawn(t *testing.T) {
 		}
 	}
 }
+
+func TestNoteRowsAreDrawnAndNeverSelectable(t *testing.T) {
+	f := engine.FileDiff{Path: "f.go", Hunks: []engine.Hunk{{OldStart: 1, NewStart: 1, Rows: []engine.Row{
+		{Kind: engine.Context, OldLine: 1, NewLine: 1, Text: "alpha"},
+		{Kind: engine.Add, NewLine: 2, Text: "beta"},
+	}}}, Notes: []engine.Note{
+		{Line: 1, Kind: engine.NoteComment, Head: "@ann", Lines: []string{"a fairly long review comment that must be cut to the pane width"}},
+		{Line: 2, Kind: engine.NoteDraft, Head: "draft", Lines: []string{"mine"}},
+	}}
+	m := diffmodel.New(f)
+	for _, unified := range []bool{false, true} {
+		rows := Render(m, Params{Unified: unified, Width: 40, Height: 8, Cursor: 2}, th)
+		var text []string
+		for _, r := range rows {
+			if w := ansi.StringWidth(r); w != 40 {
+				t.Errorf("unified=%v: row is %d wide: %q", unified, w, plain(r))
+			}
+			text = append(text, plain(r))
+		}
+		joined := strings.Join(text, "\n")
+		for _, want := range []string{"▌ @ann", "▌ draft", "▌ mine", "…"} {
+			if !strings.Contains(joined, want) {
+				t.Errorf("unified=%v: missing %q in\n%s", unified, want, joined)
+			}
+		}
+		// A comment is yellow, a draft teal, and the cursor row changes the wash.
+		if !strings.Contains(rows[2], "\x1b[") {
+			t.Error("note row is unstyled")
+		}
+		if rows[2] == Render(m, Params{Unified: unified, Width: 40, Height: 8, Cursor: -1}, th)[2] {
+			t.Error("the cursor on a note row should change its look")
+		}
+		// Selecting across a note keeps only code lines.
+		sel := Extract(m, unified, 1, 4, selection.New)
+		if sel.StartLine != 1 || sel.EndLine != 2 || sel.Text != "alpha\nbeta" {
+			t.Errorf("unified=%v: selection = %+v", unified, sel)
+		}
+	}
+}

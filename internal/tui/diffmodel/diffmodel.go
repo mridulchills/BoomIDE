@@ -27,6 +27,10 @@ type SideRow struct {
 	Header string // non-empty: a hunk header spanning both columns
 	Left   Cell   // old version
 	Right  Cell   // new version
+	// Note is non-empty on a row that holds engine.Note text instead of code;
+	// it spans both columns and carries no line numbers.
+	Note     string
+	NoteKind engine.NoteKind
 }
 
 // UnifiedRow is one screen row of the unified view.
@@ -37,6 +41,9 @@ type UnifiedRow struct {
 	NewLine int
 	Text    string
 	Emph    []Span
+	// Note is non-empty on a row that holds engine.Note text instead of code.
+	Note     string
+	NoteKind engine.NoteKind
 }
 
 // Model is a file diff prepared for both views.
@@ -80,6 +87,9 @@ func New(fd engine.FileDiff) *Model {
 			}
 			m.addBlock(dels, adds)
 		}
+	}
+	if len(fd.Notes) > 0 {
+		m.attachNotes(fd.Notes)
 	}
 	return m
 }
@@ -146,7 +156,7 @@ func hunkHeader(h engine.Hunk) string {
 // ExpandTabs replaces tabs with spaces to the next TabWidth stop and drops
 // carriage returns and other control characters that would corrupt a screen.
 func ExpandTabs(s string) string {
-	if !strings.ContainsAny(s, "\t\r\x00\x1b\x07\x08\x0b\x0c") {
+	if !strings.ContainsFunc(s, engine.IsControl) {
 		return s
 	}
 	var b strings.Builder
@@ -157,7 +167,7 @@ func ExpandTabs(s string) string {
 			n := TabWidth - col%TabWidth
 			b.WriteString(strings.Repeat(" ", n))
 			col += n
-		case r < 0x20 || r == 0x7f:
+		case engine.IsControl(r):
 			// control characters are dropped
 		default:
 			b.WriteRune(r)

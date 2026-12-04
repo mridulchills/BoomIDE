@@ -247,7 +247,14 @@ func (m *Model) update(msg tea.Msg) tea.Cmd {
 	case diffMsg:
 		m.applyDiff(msg)
 	case NoticeMsg:
-		return m.showNotice(msg)
+		cmd := m.showNotice(msg)
+		if msg.Reload {
+			cmd = tea.Batch(cmd, m.loadMeta())
+			if m.curKey != nil {
+				cmd = tea.Batch(cmd, m.loadDiff(*m.curKey))
+			}
+		}
+		return cmd
 	case noticeClearMsg:
 		m.clearNotice(msg.seq)
 	case pollMsg:

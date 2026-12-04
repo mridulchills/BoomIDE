@@ -8,6 +8,7 @@ package engine
 import (
 	"context"
 	"sort"
+	"strings"
 )
 
 // Group says where in the git workflow a change currently sits.
@@ -119,11 +120,32 @@ type Hunk struct {
 	Rows     []Row
 }
 
+// NoteKind says what a Note is, so views can color it.
+type NoteKind int
+
+// The note kinds.
+const (
+	NoteComment NoteKind = iota // a review comment already on the forge
+	NoteDraft                   // a draft review comment not yet submitted
+)
+
+// Note is text a view shows under a diff line: a review comment, say. The
+// engine itself never sets notes; a client that knows more than the diff
+// (such as a pull request reviewer) adds them in Diff.
+type Note struct {
+	Line  int  // the line the note hangs under
+	Old   bool // Line is on the old side of the diff
+	Kind  NoteKind
+	Head  string   // who wrote it, or "draft"
+	Lines []string // the text, one entry per screen row
+}
+
 // FileDiff is one file's changes against HEAD.
 type FileDiff struct {
 	Path   string
 	Binary bool
 	Hunks  []Hunk
+	Notes  []Note // shown under their lines; see Note
 }
 
 // Meta describes the workspace the engine serves.
@@ -154,4 +176,22 @@ type Client interface {
 	// ends, when the channel is closed. Implementations reconnect on their own
 	// and report each failure as an Update with Err set.
 	Subscribe(ctx context.Context) (<-chan Update, error)
+}
+
+// IsControl reports whether r is a control character a terminal may act on
+// instead of drawing: C0, DEL or C1.
+func IsControl(r rune) bool {
+	return r < 0x20 || r == 0x7f || r >= 0x80 && r <= 0x9f
+}
+
+// StripControl removes every control character but newline and tab from text
+// that came from outside px0, such as the forge, so drawing it can never
+// move the cursor, retitle the window or write the clipboard.
+func StripControl(s string) string {
+	return strings.Map(func(r rune) rune {
+		if r != '\n' && r != '\t' && IsControl(r) {
+			return -1
+		}
+		return r
+	}, s)
 }

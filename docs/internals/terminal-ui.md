@@ -1,14 +1,15 @@
 # Terminal UI (`px0 tui`)
 
-`px0 tui [directory]` reviews a repository's changes inside a terminal pane
-instead of a browser window: a changed-files list on the left, a color-coded
-diff on the right. It is built for reading what a coding agent changed and
-moving around the code; it never edits files.
+`px0 tui [directory | pr-url]` reviews a repository's changes, or a GitHub pull
+request, inside a terminal pane instead of a browser window: a changed-files
+list on the left, a color-coded diff on the right. It is built for reading what
+a coding agent changed and moving around the code; it never edits files.
 
 The terminal UI is a client of the same engine the browser UI uses. It lives
-entirely under `internal/tui/` plus two small command files (`tui_cmd.go` and
-`herdr_cmd.go`) and short `tui` and `herdr` dispatches in `main.go`. Nothing
-under `web/` is touched, so syncing from upstream stays conflict-free.
+entirely under `internal/tui/` plus three small command files (`tui_cmd.go`,
+`herdr_cmd.go`, and `tui_pr.go` for pull request review) and short `tui` and
+`herdr` dispatches in `main.go`. Nothing under `web/` is touched, so syncing
+from upstream stays conflict-free.
 
 ## How it reaches the engine
 
@@ -49,16 +50,17 @@ Each package has a small surface and tests plus a benchmark (`make verify`).
 
 | Package | Responsibility |
 | :--- | :--- |
-| `internal/tui/engine` | The `Client` interface (`Meta`, `Changes`, `Diff`, `Subscribe`), the plain data it returns, the HTTP implementation, and `Fake` for tests. The only package that knows about HTTP. |
+| `internal/tui/engine` | The `Client` interface (`Meta`, `Changes`, `Diff`, `Subscribe`), the plain data it returns, the HTTP implementation, and `Fake` for tests. `Switch` is a `Client` whose engine can be swapped. `PRAPI` (`pr*.go`) is the separate pull request interface. The only package that knows about HTTP. |
 | `internal/tui/diffmodel` | Pure data: aligns a file's rows into side-by-side pairs and a unified list, with word-level spans for the intra-line highlight. |
 | `internal/tui/theme` | Catppuccin Mocha palette and the diff tints derived from it (line wash, stronger word emphasis, selection, hunk header). |
 | `internal/tui/keymap` | Central data-driven key table: contexts, actions, bindings, canonical key names (`cmd` is `super`), and help generation. |
 | `internal/tui/selection` | The `Selection` value (path, side, line range, text) and the `Sink` interface (`Send(selection, comment)`) with a no-op default. |
 | `internal/tui/diffview` | Draws a `diffmodel.Model` into exactly-sized rows for the viewport only, maps screen positions to rows/sides, and extracts a `Selection`. |
 | `internal/tui/filelist` | The same for the file panel: grouping, cursor movement, scrolling, hit testing. |
-| `internal/tui/app` | The Bubble Tea model: layout, input, live refresh, overlay panels, footer notices. |
+| `internal/tui/app` | The Bubble Tea model: layout, input, live refresh, overlay panels, footer notices (`NoticeMsg`). |
 | `internal/tui/herdr` | Everything that talks to herdr behind a small `Client` interface: the Cmd+E toggle, the `Sink` that types into the agent pane, the message format, the `CLI` implementation and a `Fake`. |
 | `internal/tui/handoff` | The `a` key: a comment prompt panel plus the action and binding that send the selection to the agent. Wired in with `handoff.Install(&cfg)`. |
+| `internal/tui/prreview` | GitHub pull request review: the `R` list, comment, approve / request changes, merge and fix-with-agent panels. Built only from the extension points below. |
 | `internal/tui` | `Run`: wires a client to the model and runs the program. |
 
 ## Behavior
@@ -106,6 +108,9 @@ Later features add to the UI without editing core views:
   `herdr.Sink`.
 - **Notices.** A panel or action returns `app.Notify(text)` or
   `app.NotifyError(text)` to show a message in the footer for a few seconds.
+  A feature that changed what the app shows returns
+  `app.NoticeMsg{Text: text, Reload: true}` instead, which also re-reads the
+  workspace description and the open file's diff.
 - **Engine.** Everything the UI reads comes through `engine.Client`, so a
   different backend (or a fake) is a drop-in.
 
@@ -196,6 +201,67 @@ script an interpreter such as `node` runs. If the agent has exited and the pane
 is back at a shell prompt, the footer says no coding agent is running there and
 nothing is sent, so the code never reaches a shell. The footer asks you to
 press Enter in the agent pane only after a send succeeds.
+
+## Pull request review
+
+`px0 tui <github-pr-url>` opens a pull request directly; `R` lists the
+repository's newest 50 open pull requests (number, title, author, review state)
+and Enter opens one. When GitHub has more, the list says "showing newest 50
+open PRs"; there is no paging. Only GitHub is supported.
+
+How it fits together:
+
+- **One engine per pull request.** The opener (`tui_pr.go`) checks the pull
+  request out (a worktree of the local clone when it is the same repository,
+  otherwise of the workbench's known clone, otherwise a fresh clone of the head
+  branch) and serves it with the same in-process engine the browser uses, so
+  the diff is the merge-base diff px0 already computes.
+  `engine.Switch` swaps the app's client to it and back (`Leave`, or the first
+  row of the `R` list), and closes the old engine.
+- **`engine.PRAPI`** (`pr.go`, `pr_http.go`, `pr_fake.go`) is its own interface,
+  not part of `engine.Client`. It reuses px0's existing endpoints:
+  `/api/pr/meta`, `/api/meta` (forge block), `/api/pr/existing-comments`,
+  `/api/pr/comments`, `/api/pr/submit`, `/api/pr/merge-status`,
+  `/api/pr/merge`. Auth is the `gh` login (or `GITHUB_TOKEN`) the engine
+  already resolves. Without a token the pull request opens read-only and the
+  UI shows the exact step (`gh auth login`).
+- **Comments in the diff.** The one core hook is `engine.FileDiff.Notes`:
+  `diffmodel` inserts note rows after the line they belong to and `diffview`
+  draws them (yellow for posted comments, teal for drafts). `prreview` wraps
+  the client to add them.
+- **Drafts** are kept in the engine's draft store until `A` or `X` submits
+  them with the chosen verdict. The result, or the forge's error, shows in the
+  footer through `app.NoticeMsg`.
+- **Merge.** `M` shows mergeability and the suggested message, asks for `y`,
+  then merges. A pull request that cannot merge (conflicts, behind, blocked,
+  draft, closed, merged) is refused with the reason.
+- **Comments panel.** `C` lists the posted review comments and the drafts,
+  the cursor on the one nearest the selection; `d` deletes a draft.
+- **Fix with agent.** `f` opens the same panel, where Enter or `f` builds a
+  `selection.Selection` for the highlighted comment's file and line and hands
+  it, with the comment, to `Host.SendToAgent`: the same herdr hand-off as `a`
+  (see Sending to the agent). If the send fails, the error stays in the panel.
+
+Keys: `R` list (any view), `c` comment on the selection (diff), `C` comments
+and drafts, `A` approve, `X` request changes, `M` merge, `f` fix with agent.
+They are registered through the keymap, so `?` lists them.
+
+One endpoint was added: `GET /api/tui/pr/list` (`tui_pr.go`). px0 has no
+endpoint that lists a repository's open pull requests with review state; the
+browser never needed one. It is a GraphQL query using the same token as the
+other pull request endpoints. Only the terminal UI's own engine serves it:
+`serveTUIEngine` registers it on the loopback, ephemeral-port server it starts,
+so the browser and workbench servers never expose it and `server.go` is
+unchanged. Like the other read-only endpoints it has no Origin check.
+
+Text that comes from the forge (titles, authors, branch names, comment bodies,
+merge defaults, error messages, open progress) has its control characters
+removed before the UI draws it (`engine.StripControl`), so a pull request
+title cannot retitle the terminal or write its clipboard.
+
+Known limits: a range comment anchors on its last line; comment text wraps at
+100 columns; the AI merge-message endpoint is not used; there is no in-UI token
+paste (the missing-token step is shown instead).
 
 ## Testing
 

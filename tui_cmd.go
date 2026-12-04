@@ -14,17 +14,24 @@ import (
 	"px0/internal/tui/engine"
 	"px0/internal/tui/handoff"
 	"px0/internal/tui/herdr"
+	"px0/internal/tui/prreview"
 	"px0/internal/ui"
 )
 
-// runTUI implements `px0 tui [dir]`: the terminal review UI. It starts the
-// same engine the browser UI uses on a loopback ephemeral port inside this
-// process and hands the terminal UI only that address, so the UI reaches the
-// engine through its public JSON API and never through its internals.
+// runTUI implements `px0 tui [directory | github-pr-url]`: the terminal review
+// UI. It starts the same engine the browser UI uses on a loopback ephemeral
+// port inside this process and hands the terminal UI only that address, so the
+// UI reaches the engine through its public JSON API and never through its
+// internals. A pull request URL opens that pull request for review; the
+// current directory still serves the local changes it can switch back to.
 func runTUI(args []string) {
 	dir, origin, err := parseTUIArgs(args, os.Stderr)
 	if err != nil {
 		os.Exit(2)
+	}
+	prURL := ""
+	if _, _, ok := DetectPRURL(dir); ok {
+		dir, prURL = ".", dir
 	}
 	root, _, _, err := resolveTarget(dir)
 	if err != nil {
@@ -36,20 +43,43 @@ func runTUI(args []string) {
 	if err != nil {
 		fatal(err)
 	}
+	// The pull request reviewer swaps its engine in and out of the switch, so
+	// the app keeps one client whether it shows local changes or a pull request.
+	sw := engine.NewSwitch(engine.NewHTTP(baseURL, nil))
+	reviewer := prreview.New(prreview.Config{
+		Switch: sw,
+		Local:  engine.NewPRHTTP(baseURL, nil),
+		Opener: tuiPROpener{cwd: root},
+	})
 	cfg := app.Config{
-		Engine: engine.NewHTTP(baseURL, nil),
+		Engine: sw,
 		Sink:   herdr.NewSink(herdr.NewCLI(herdr.ExecRunner(herdrBin(os.Getenv)), herdr.UnixSocket(os.Getenv("HERDR_SOCKET_PATH"))), origin),
 	}
 	handoff.Install(&cfg)
+	reviewer.Extend(&cfg)
+
+	if prURL != "" {
+		fmt.Fprintf(os.Stderr, "px0: opening %s\n", prURL)
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+		_, err := reviewer.Open(ctx, prURL, func(msg string) { fmt.Fprintln(os.Stderr, "px0:", msg) })
+		cancel()
+		if err != nil {
+			reviewer.Close()
+			stop()
+			fatal(err)
+		}
+	}
 	runErr := tui.Run(tui.Options{App: cfg})
+	reviewer.Close()
 	stop()
 	if runErr != nil {
 		fatal(fmt.Errorf("tui: %w", runErr))
 	}
 }
 
-// parseTUIArgs reads `px0 tui [--herdr-origin <pane>] [directory]`. The origin
-// is the herdr pane of the agent px0 was opened from; `px0 herdr toggle` sets it.
+// parseTUIArgs reads `px0 tui [--herdr-origin <pane>] [directory | github-pr-url]`.
+// The origin is the herdr pane of the agent px0 was opened from; `px0 herdr
+// toggle` sets it.
 func parseTUIArgs(args []string, out io.Writer) (dir, origin string, err error) {
 	fs := flag.NewFlagSet("px0 tui", flag.ContinueOnError)
 	fs.SetOutput(out)
@@ -69,12 +99,22 @@ func parseTUIArgs(args []string, out io.Writer) (dir, origin string, err error) 
 // indexed in the background so the first frame never waits on a big tree; the
 // engine announces readiness on its change stream.
 func startTUIEngine(root string) (baseURL string, stop func(), err error) {
+	return serveTUIEngine(root, nil)
+}
+
+// serveTUIEngine is startTUIEngine for a workspace that may be a pull request
+// checkout: with pr set the engine reviews it, diffing against its merge base.
+func serveTUIEngine(root string, pr *prSession) (baseURL string, stop func(), err error) {
 	ln, addr, err := listen("127.0.0.1", 0)
 	if err != nil {
 		return "", nil, err
 	}
 	ix := NewIndex(root)
 	pxSrv := NewServer(ix, nil)
+	pxSrv.registerTUIRoutes()
+	if pr != nil {
+		pxSrv.SetPR(pr)
+	}
 	srv := &http.Server{Handler: pxSrv}
 	srv.RegisterOnShutdown(pxSrv.EndStreams)
 	go srv.Serve(ln)
@@ -86,6 +126,7 @@ func startTUIEngine(root string) (baseURL string, stop func(), err error) {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		defer cancel()
 		_ = srv.Shutdown(ctx)
+		pxSrv.gitWatcher.Stop()
 	}
 	return "http://" + addr, stop, nil
 }

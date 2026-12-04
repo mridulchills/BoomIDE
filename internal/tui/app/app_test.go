@@ -562,6 +562,27 @@ func TestKeyboardSelection(t *testing.T) {
 	}
 }
 
+func TestUnifiedNoteRowSelectsTheNewSide(t *testing.T) {
+	f := fixture()
+	d := goDiff("a.go")
+	d.Notes = []engine.Note{{Line: 3, Head: "@ann why?"}}
+	f.Set(engine.Key{Path: "a.go", Group: engine.Staged}, d)
+	h := newHarness(t, f, Config{})
+	h.start(140, 24)
+	h.key("v")
+	h.key("tab")
+	h.send(keyMsg("g"))
+	// unified rows: 0 hunk, 1 ctx(1), 2 del(old 2), 3 add(new 2), 4 add(new 3), 5 note, 6 ctx(old 3, new 4)
+	for range 5 {
+		h.send(keyMsg("j"))
+	}
+	h.key("V")
+	h.send(keyMsg("j"))
+	if s := h.m.Selection(); s.Side != selection.New || s.StartLine != 4 || s.EndLine != 4 {
+		t.Fatalf("selection from a note row = %+v, want new line 4", s)
+	}
+}
+
 func TestLiveRefresh(t *testing.T) {
 	f := fixture()
 	h := newHarness(t, f, Config{})
@@ -1219,5 +1240,31 @@ func BenchmarkViewLargeDiff(b *testing.B) {
 	for i := 0; i < b.N; i++ {
 		m.Update(keyMsg("j"))
 		_ = m.View()
+	}
+}
+
+func TestNoticeCanReload(t *testing.T) {
+	f := fixture()
+	h := newHarness(t, f, Config{})
+	h.start(100, 20)
+	hits := f.DiffHits
+
+	h.send(NoticeMsg{Text: "reload", Reload: true})
+	h.must("reload")
+	h.settle()
+	if f.DiffHits <= hits {
+		t.Error("Reload should re-read the open diff")
+	}
+
+	// Reload with no file open still refreshes the workspace description.
+	empty := engine.NewFake(engine.Meta{Name: "first", Git: true, Ready: true}, engine.Snapshot{Git: true}, nil)
+	h2 := newHarness(t, empty, Config{})
+	h2.start(100, 20)
+	empty2 := engine.NewFake(engine.Meta{Name: "second", Git: true, Ready: true}, engine.Snapshot{Git: true}, nil)
+	h2.m.cfg.Engine = empty2
+	h2.send(NoticeMsg{Reload: true})
+	h2.settle()
+	if h2.m.meta.Name != "second" {
+		t.Errorf("meta = %q, want it re-read", h2.m.meta.Name)
 	}
 }

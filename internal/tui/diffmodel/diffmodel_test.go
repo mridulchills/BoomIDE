@@ -145,13 +145,15 @@ func TestHunks(t *testing.T) {
 
 func TestExpandTabs(t *testing.T) {
 	for in, want := range map[string]string{
-		"plain":       "plain",
-		"\tx":         "    x",
-		"ab\tc":       "ab  c",
-		"abcd\te":     "abcd    e",
-		"a\r":         "a",
-		"a\x1b[31mb":  "a[31mb",
-		"tab\there\n": "tab here",
+		"plain":             "plain",
+		"\tx":               "    x",
+		"ab\tc":             "ab  c",
+		"abcd\te":           "abcd    e",
+		"a\r":               "a",
+		"a\x1b[31mb":        "a[31mb",
+		"tab\there\n":       "tab here",
+		"a\x0eb":            "ab",
+		"a\u009d0;t\u009cb": "a0;tb",
 	} {
 		if got := ExpandTabs(in); got != want {
 			t.Errorf("ExpandTabs(%q) = %q, want %q", in, got, want)
@@ -179,5 +181,94 @@ func BenchmarkNew(b *testing.B) {
 func BenchmarkWordDiff(b *testing.B) {
 	for i := 0; i < b.N; i++ {
 		WordDiff(`func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {`, `func (m *Model) Update(message tea.Msg) (tea.Model, tea.Cmd, error) {`)
+	}
+}
+
+func noteFD() engine.FileDiff {
+	f := fd(ctx(3, 3, "keep"), del(4, "old"), add(4, "new"), ctx(5, 5, "tail"))
+	f.Notes = []engine.Note{
+		{Line: 4, Kind: engine.NoteComment, Head: "@ann", Lines: []string{"why?", "again"}},
+		{Line: 4, Old: true, Kind: engine.NoteDraft, Head: "draft", Lines: []string{"gone"}},
+		{Line: 5, Kind: engine.NoteDraft, Lines: []string{"tab\there"}},
+		{Line: 99, Lines: []string{"not in the diff"}},
+		{Line: 0, Lines: []string{"no line"}},
+	}
+	return f
+}
+
+func TestNotesAttachUnderTheirLines(t *testing.T) {
+	m := New(noteFD())
+	var side []string
+	for _, r := range m.Side {
+		switch {
+		case r.Note != "":
+			side = append(side, "N:"+r.Note)
+		case r.Header != "":
+			side = append(side, "H")
+		default:
+			side = append(side, r.Left.Text+"|"+r.Right.Text)
+		}
+	}
+	want := []string{"H", "keep|keep", "old|new",
+		"N:▌ @ann", "N:▌ why?", "N:▌ again", "N:▌ draft", "N:▌ gone",
+		"tail|tail", "N:▌ note", "N:▌ tab here"}
+	if !reflect.DeepEqual(side, want) {
+		t.Errorf("side rows = %q\nwant        %q", side, want)
+	}
+	if m.Side[3].NoteKind != engine.NoteComment || m.Side[6].NoteKind != engine.NoteDraft {
+		t.Errorf("note kinds = %v %v", m.Side[3].NoteKind, m.Side[6].NoteKind)
+	}
+
+	// Unified: the deletion shows the old-side note, the addition the new-side one.
+	var uni []string
+	for _, r := range m.Uni {
+		switch {
+		case r.Note != "":
+			uni = append(uni, "N:"+r.Note)
+		case r.Header != "":
+			uni = append(uni, "H")
+		default:
+			uni = append(uni, r.Text)
+		}
+	}
+	wantUni := []string{"H", "keep", "old", "N:▌ draft", "N:▌ gone", "new", "N:▌ @ann", "N:▌ why?", "N:▌ again",
+		"tail", "N:▌ note", "N:▌ tab here"}
+	if !reflect.DeepEqual(uni, wantUni) {
+		t.Errorf("unified rows = %q\nwant           %q", uni, wantUni)
+	}
+	// Notes add rows only: line numbers and counts of code rows are unchanged.
+	if m.MaxLine != 5 {
+		t.Errorf("MaxLine = %d", m.MaxLine)
+	}
+}
+
+func TestNotesNeverStealLines(t *testing.T) {
+	// No notes, or notes that match nothing, leave the model exactly as it was.
+	plain := New(fd(ctx(1, 1, "a"), add(2, "b")))
+	f := fd(ctx(1, 1, "a"), add(2, "b"))
+	f.Notes = []engine.Note{{Line: 50, Lines: []string{"x"}}}
+	if got := New(f); !reflect.DeepEqual(got, plain) {
+		t.Errorf("unmatched note changed the model: %+v", got)
+	}
+	f.Notes = nil
+	if got := New(f); !reflect.DeepEqual(got, plain) {
+		t.Error("nil notes changed the model")
+	}
+}
+
+func BenchmarkNewWithNotes(b *testing.B) {
+	var rows []engine.Row
+	var notes []engine.Note
+	for i := 1; i <= 5000; i++ {
+		rows = append(rows, ctx(i, i, fmt.Sprintf("context line %d", i)))
+		if i%25 == 0 {
+			notes = append(notes, engine.Note{Line: i, Head: "@a", Lines: []string{"comment"}})
+		}
+	}
+	f := fd(rows...)
+	f.Notes = notes
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		_ = New(f)
 	}
 }

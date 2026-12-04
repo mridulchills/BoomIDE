@@ -11,10 +11,13 @@ var noticeTTL = 4 * time.Second
 
 // NoticeMsg asks the app to show Text in the footer for a few seconds. Panels
 // and actions return Notify or NotifyError instead of drawing their own
-// status line, so every feature reports back in the same place.
+// status line, so every feature reports back in the same place. Reload also
+// re-reads the workspace description and the open file's diff, for features
+// that change what they show.
 type NoticeMsg struct {
-	Text string
-	Err  bool // draw as an error
+	Text   string
+	Err    bool // draw as an error
+	Reload bool
 }
 
 // noticeClearMsg removes the notice numbered seq, unless a newer one replaced it.
