@@ -81,7 +81,6 @@ type hub struct {
 	eng  engine.Client
 	keys *keymap.Map
 	ed   editor
-	root string // workspace root, looked up once
 	// actions is the app's action table, so the viewer can run actions other
 	// features bind globally (such as sending its selection to the agent).
 	actions map[keymap.Action]app.ActionFunc
@@ -224,17 +223,18 @@ func (hb *hub) editCurrent(h app.Host) tea.Cmd {
 
 // edit hands the terminal to the editor on path at line. When the editor
 // cannot run it returns a message for the footer instead of a command. The
-// workspace root does not change while the UI runs, so the engine is asked
-// for it only until it answers.
+// workspace root is asked for on every use: it changes when the app switches
+// between the local workspace and a pull request.
 func (hb *hub) edit(path string, line int) (tea.Cmd, string) {
-	if hb.root == "" && hb.eng != nil {
+	root := ""
+	if hb.eng != nil {
 		ctx, cancel := context.WithTimeout(hb.ctx, 2*time.Second)
 		if meta, err := hb.eng.Meta(ctx); err == nil {
-			hb.root = meta.Root
+			root = meta.Root
 		}
 		cancel()
 	}
-	return hb.ed.run(hb.root, path, line)
+	return hb.ed.run(root, path, line)
 }
 
 // withTimeout bounds one engine call.

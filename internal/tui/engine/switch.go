@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"errors"
 	"sync"
 )
 
@@ -56,6 +57,44 @@ func (s *Switch) Changes(ctx context.Context) (Snapshot, error) { return s.Curre
 // Diff implements Client.
 func (s *Switch) Diff(ctx context.Context, path string, group Group) (FileDiff, error) {
 	return s.Current().Diff(ctx, path, group)
+}
+
+// errNoNav is returned by the Navigator methods when the current client cannot
+// find, search or read files.
+var errNoNav = errors.New("this engine cannot navigate files")
+
+func (s *Switch) navigator() (Navigator, error) {
+	if n, ok := s.Current().(Navigator); ok {
+		return n, nil
+	}
+	return nil, errNoNav
+}
+
+// Find implements Navigator by forwarding to the current client.
+func (s *Switch) Find(ctx context.Context, query string, limit int) (FindResponse, error) {
+	n, err := s.navigator()
+	if err != nil {
+		return FindResponse{}, err
+	}
+	return n.Find(ctx, query, limit)
+}
+
+// Search implements Navigator by forwarding to the current client.
+func (s *Switch) Search(ctx context.Context, opts SearchOpts) (SearchResponse, error) {
+	n, err := s.navigator()
+	if err != nil {
+		return SearchResponse{}, err
+	}
+	return n.Search(ctx, opts)
+}
+
+// File implements Navigator by forwarding to the current client.
+func (s *Switch) File(ctx context.Context, path string, start, count int) (FileChunk, error) {
+	n, err := s.navigator()
+	if err != nil {
+		return FileChunk{}, err
+	}
+	return n.File(ctx, path, start, count)
 }
 
 // Subscribe implements Client. The first subscription failure is returned

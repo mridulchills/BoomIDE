@@ -804,3 +804,28 @@ func BenchmarkEditorView(b *testing.B) {
 		_ = e.View(60, th, false)
 	}
 }
+
+type navStub struct {
+	engine.Client
+	*engine.NavFake
+}
+
+func TestNotedForwardsNavigationToThePullRequestEngine(t *testing.T) {
+	inner := navStub{engine.NewFake(engine.Meta{}, engine.Snapshot{}, nil), engine.NewNavFake(map[string][]string{"pr.go": {"x"}})}
+	var c engine.Client = &noted{Client: inner}
+	nv, ok := c.(engine.Navigator)
+	if !ok {
+		t.Fatal("noted must be an engine.Navigator")
+	}
+	ctx := context.Background()
+	if r, err := nv.Find(ctx, "pr", 10); err != nil || len(r.Results) != 1 {
+		t.Errorf("find = %+v, %v", r, err)
+	}
+	if _, err := nv.File(ctx, "pr.go", 0, 10); err != nil {
+		t.Errorf("file: %v", err)
+	}
+	bare := &noted{Client: engine.NewFake(engine.Meta{}, engine.Snapshot{}, nil)}
+	if _, err := bare.Find(ctx, "pr", 10); err == nil {
+		t.Error("a client without navigation should report an error")
+	}
+}

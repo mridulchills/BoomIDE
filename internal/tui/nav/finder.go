@@ -110,7 +110,19 @@ func (f *finder) Update(msg tea.Msg, h app.Host) tea.Cmd {
 			f.list.reset()
 			return nil
 		}
+		// A refresh can insert better matches above the selected row; keep the
+		// cursor on the file the reviewer chose, not on the same index.
+		prev := ""
+		if f.list.cur >= 0 && f.list.cur < len(f.res) {
+			prev = f.res[f.list.cur].Path
+		}
 		f.err, f.res, f.indexing = "", msg.resp.Results, msg.resp.Indexing
+		for i, r := range f.res {
+			if prev != "" && r.Path == prev {
+				f.list.cur = i
+				break
+			}
+		}
 		f.list.clamp(len(f.res), nil)
 		f.list.ensure(f.listH, len(f.res))
 		open := f.openOnAnswer

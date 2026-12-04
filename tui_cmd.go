@@ -59,7 +59,7 @@ func runTUI(args []string) {
 	}
 	handoff.Install(&cfg)
 	reviewer.Extend(&cfg)
-	nav.Install(&cfg, client) // file finder, workspace search, file viewer, editor hand-off
+	nav.Install(&cfg, sw) // file finder, workspace search, file viewer, editor hand-off
 
 	if prURL != "" {
 		fmt.Fprintf(os.Stderr, "px0: opening %s\n", prURL)

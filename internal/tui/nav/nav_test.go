@@ -232,6 +232,26 @@ func TestFinderRefreshesWhileIndexing(t *testing.T) {
 	h.mustNot("lines")
 }
 
+// A refresh while indexing can insert better matches above the selected row.
+// The cursor stays on the file the reviewer chose.
+func TestFinderRefreshKeepsCursorOnTheChosenFile(t *testing.T) {
+	line := []string{"x"}
+	h := newHarness(t, map[string][]string{"cmd/main.go": line, "web/main.go": line})
+	h.files.Indexing = true
+	h.start(140, 40)
+	h.press("cmd+p")
+	h.typeText("main")
+	h.waitFor("still indexing")
+	h.press("down")
+	h.must("2 of 2 shown")
+	// The index finishes with a better match that sorts above both.
+	h.files.Files = map[string][]string{"main.go": line, "cmd/main.go": line, "web/main.go": line}
+	h.files.Indexing = false
+	h.waitFor("of 3 shown")
+	h.press("enter")
+	h.waitFor("web/main.go")
+}
+
 func TestFinderMouse(t *testing.T) {
 	h := newHarness(t, projectFiles())
 	h.start(140, 40)

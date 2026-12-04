@@ -137,17 +137,33 @@ func (c *metaCounter) Meta(ctx context.Context) (engine.Meta, error) {
 	return c.Client.Meta(ctx)
 }
 
-func TestEditAsksTheEngineForTheRootOnce(t *testing.T) {
+// The workspace root follows the engine: after the app switches to a pull
+// request, the editor must run in the pull request's worktree.
+func TestEditAsksTheEngineForTheRootEachTime(t *testing.T) {
 	h := newHarness(t, projectFiles())
 	openMain(h)
 	mc := &metaCounter{Client: h.eng}
 	h.viewer.hb.eng = mc
 	h.press("e")
 	h.press("e")
-	if mc.n != 1 {
-		t.Errorf("Meta calls = %d, want 1", mc.n)
+	if mc.n != 2 {
+		t.Errorf("Meta calls = %d, want 2", mc.n)
 	}
 	if len(h.execd) != 2 || h.execd[1].Dir != h.root {
 		t.Fatalf("commands = %v", h.execd)
+	}
+	other := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(other, "src"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(other, "src", "main.go"), []byte("package main\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	sw := engine.NewSwitch(mc)
+	h.viewer.hb.eng = sw
+	sw.Swap(engine.NewFake(engine.Meta{Root: other}, engine.Snapshot{}, nil))
+	h.press("e")
+	if n := len(h.execd); n != 3 || h.execd[n-1].Dir != other {
+		t.Fatalf("after switch, commands = %v, want dir %s", h.execd, other)
 	}
 }
