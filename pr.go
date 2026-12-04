@@ -202,9 +202,16 @@ func checkoutPR(ctx context.Context, provider GitProvider, target PRTarget, cwd 
 	if resolved, err := filepath.EvalSymlinks(tmp); err == nil {
 		tmp = resolved
 	}
-	cleanup := func() { os.RemoveAll(tmp) }
-
 	srcRepo, srcRemote := findPRRemote(cwd, target.Owner, target.Repo)
+	// cleanup also drops what a half-done worktree checkout left in the
+	// source repo: the worktree entry and the PR ref.
+	cleanup := func() {
+		if srcRepo != "" {
+			exec.Command("git", "-C", srcRepo, "worktree", "remove", "--force", tmp).Run()
+			exec.Command("git", "-C", srcRepo, "update-ref", "-d", fmt.Sprintf("refs/px0/pr/%d", target.Number)).Run()
+		}
+		os.RemoveAll(tmp)
+	}
 	fg := newForgeGit(provider, target, token)
 
 	num := target.Number
