@@ -35,6 +35,33 @@ func TestParse(t *testing.T) {
 	}
 }
 
+func TestAlignFollowsTheRawLines(t *testing.T) {
+	// What the engine's highlighter returns for "a<b\n// x\ry\nvar z\nend":
+	// it broke the comment at the lone carriage return, so the markup after
+	// it is one line late and the last line fell off.
+	markup := []string{"a&lt;b", "<i class=c>// x</i>", "y", "<i class=k>var</i> z"}
+	raw := []string{"a<b", "// x\ry", "var z", "end"}
+	got := Align(markup, raw)
+	want := []string{"a&lt;b", "// x\ry", "var z", "end"}
+	if strings.Join(got, "|") != strings.Join(want, "|") {
+		t.Fatalf("Align = %q, want %q", got, want)
+	}
+	for i, l := range got {
+		if Plain(l) != raw[i] {
+			t.Errorf("line %d says %q, want %q", i+1, Plain(l), raw[i])
+		}
+	}
+	// A line the highlighter got right keeps its colors.
+	ok := Align([]string{"<i class=k>func</i> f(a &amp; b)"}, []string{"func f(a & b)"})
+	if len(ok) != 1 || ok[0] != "<i class=k>func</i> f(a &amp; b)" {
+		t.Errorf("matching line = %q", ok)
+	}
+	// Raw text that looks like markup stays text.
+	if got := Align(nil, []string{"<i class=k>x</i>"}); Plain(got[0]) != "<i class=k>x</i>" {
+		t.Errorf("escaped raw = %q", got)
+	}
+}
+
 func TestClassColor(t *testing.T) {
 	th := theme.Mocha()
 	seen := map[string]bool{}

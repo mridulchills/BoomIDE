@@ -94,8 +94,10 @@ func (s *search) clear() {
 func (s *search) selectable(i int) bool { return !s.rows[i].header() }
 
 // changed reacts to a new query or option: nothing for an empty query,
-// otherwise a debounced search.
+// otherwise a debounced search. A pending Enter was for the search before, so
+// it is dropped.
 func (s *search) changed() tea.Cmd {
+	s.openOnAnswer = false
 	if strings.TrimSpace(s.q.Value()) == "" {
 		s.clear()
 		return nil

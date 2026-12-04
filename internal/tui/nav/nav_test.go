@@ -437,6 +437,59 @@ func TestFinderEnterOpensTheTopOfTheAnswerAfterCursorKeys(t *testing.T) {
 	}
 }
 
+func TestFinderEnterIsDroppedWhenTheQueryChanges(t *testing.T) {
+	h := newHarness(t, projectFiles())
+	h.start(140, 40)
+	h.press("cmd+p")
+	h.waitFor("README.md")
+	h.files.FindDelay = 100 * time.Millisecond
+	h.send(keyMsg("t"))
+	h.send(keyMsg("enter")) // waits for the answer to "t"
+	h.send(keyMsg("e"))     // ...but the query is now "te"
+	h.waitFor("1 of 1 shown")
+	h.must("❯ te")
+
+	h.send(keyMsg("x"))
+	h.send(keyMsg("enter"))
+	h.send(tea.PasteMsg{Content: "q"}) // a paste changes the query too
+	h.waitFor("no files match")
+	h.must("❯ texq")
+
+	h.press("backspace")
+	h.waitFor("1 of 1 shown")
+	h.press("enter")
+	h.waitFor("Ln 1/4")
+	h.must(" src/util/text.go")
+}
+
+func TestSearchEnterIsDroppedWhenTheQueryOrAnOptionChanges(t *testing.T) {
+	h := newHarness(t, projectFiles())
+	h.start(140, 40)
+	h.press("cmd+shift+f")
+	h.send(keyMsg("t"))
+	h.send(keyMsg("r"))
+	h.send(keyMsg("enter")) // waits for the search for "tr"
+	h.send(keyMsg("a"))     // ...but the query is now "tra"
+	h.waitFor("1 match in 1 file")
+	h.must("❯ tra")
+
+	h.send(keyMsg("c"))
+	h.send(keyMsg("enter"))
+	h.send(keyMsg("alt+c")) // so does an option
+	h.waitFor("1 match in 1 file")
+	h.must("❯ trac")
+
+	h.send(keyMsg("k"))
+	h.send(keyMsg("enter"))
+	h.send(tea.PasteMsg{Content: "e"}) // and a paste
+	h.waitFor("1 match in 1 file")
+	h.must("❯ tracke")
+
+	h.press("enter")
+	h.waitFor("Ln 4/4")
+	h.must(" src/util/text.go")
+}
+
 func TestNavPanelsDrawNoControlCharacters(t *testing.T) {
 	name := "odd\x07name.go"
 	h := newHarness(t, map[string][]string{

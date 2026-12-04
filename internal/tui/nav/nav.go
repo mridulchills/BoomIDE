@@ -82,6 +82,9 @@ type hub struct {
 	keys *keymap.Map
 	ed   editor
 	root string // workspace root, looked up once
+	// actions is the app's action table, so the viewer can run actions other
+	// features bind globally (such as sending its selection to the agent).
+	actions map[keymap.Action]app.ActionFunc
 
 	finder *finder
 	search *search
@@ -100,7 +103,7 @@ func InstallWith(cfg *app.Config, nav engine.Navigator, o Options) {
 	if cfg.Actions == nil {
 		cfg.Actions = map[keymap.Action]app.ActionFunc{}
 	}
-	hb := &hub{ctx: context.Background(), nav: nav, eng: cfg.Engine, keys: cfg.Keys, ed: newEditor(o)}
+	hb := &hub{ctx: context.Background(), nav: nav, eng: cfg.Engine, keys: cfg.Keys, ed: newEditor(o), actions: cfg.Actions}
 	hb.finder = newFinder(hb)
 	hb.search = newSearch(hb)
 	hb.viewer = newViewer(hb)

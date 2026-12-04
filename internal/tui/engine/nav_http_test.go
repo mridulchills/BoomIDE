@@ -121,10 +121,10 @@ func TestHTTPSearchErrors(t *testing.T) {
 
 func TestHTTPFile(t *testing.T) {
 	mux := http.NewServeMux()
-	var gotStart, gotCount string
+	var gotStart, gotCount, gotRaw string
 	mux.HandleFunc("/api/file", func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query()
-		gotStart, gotCount = q.Get("start"), q.Get("count")
+		gotStart, gotCount, gotRaw = q.Get("start"), q.Get("count"), q.Get("raw")
 		switch q.Get("path") {
 		case "bin.dat":
 			w.WriteHeader(415)
@@ -137,7 +137,7 @@ func TestHTTPFile(t *testing.T) {
 			w.WriteHeader(404)
 			fmt.Fprint(w, `{"error":"no such file"}`)
 		default:
-			fmt.Fprint(w, `{"path":"a.go","lang":"go","total":500,"start":100,"lines":["<i class=k>func</i> x()","y"]}`)
+			fmt.Fprint(w, `{"path":"a.go","lang":"go","total":500,"start":100,"lines":["<i class=k>func</i> x()","y"],"raw":["func x()","y"]}`)
 		}
 	})
 	c := serve(t, mux)
@@ -145,8 +145,11 @@ func TestHTTPFile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if gotStart != "100" || gotCount != "2" || ch.Total != 500 || ch.Start != 100 || ch.Lang != "go" || len(ch.Lines) != 2 {
-		t.Errorf("chunk = %+v (sent %s,%s)", ch, gotStart, gotCount)
+	if gotStart != "100" || gotCount != "2" || gotRaw != "1" || ch.Total != 500 || ch.Start != 100 || ch.Lang != "go" || len(ch.Lines) != 2 {
+		t.Errorf("chunk = %+v (sent %s,%s,%s)", ch, gotStart, gotCount, gotRaw)
+	}
+	if len(ch.Raw) != 2 || ch.Raw[0] != "func x()" {
+		t.Errorf("raw = %q", ch.Raw)
 	}
 	if ch, _ := c.File(context.Background(), "gone.go", 0, 10); !ch.Deleted {
 		t.Errorf("deleted file = %+v", ch)
@@ -183,7 +186,7 @@ func TestErrorText(t *testing.T) {
 
 func TestNavFake(t *testing.T) {
 	f := NewNavFake(map[string][]string{
-		"src/main.go": {"package main", "func Main() {}", "// main"},
+		"src/main.go": {"package main", "<i class=k>func</i> Main() {}", "// main &amp; more"},
 		"README.md":   {"# readme"},
 		"a/b/c.go":    {"x"},
 	})
@@ -239,6 +242,9 @@ func TestNavFake(t *testing.T) {
 	ch, err := f.File(ctx, "src/main.go", 1, 5)
 	if err != nil || ch.Total != 3 || ch.Start != 1 || len(ch.Lines) != 2 {
 		t.Errorf("file = %+v, %v", ch, err)
+	}
+	if len(ch.Raw) != 2 || ch.Raw[0] != "func Main() {}" || ch.Raw[1] != "// main & more" {
+		t.Errorf("raw = %q", ch.Raw)
 	}
 	if _, err := f.File(ctx, "nope", 0, 1); err == nil {
 		t.Error("missing file should fail")

@@ -61,13 +61,15 @@ func (*finder) ID() string { return finderID }
 func (f *finder) reset() tea.Cmd {
 	f.q.Set("")
 	f.list.reset()
-	f.res, f.indexing, f.err, f.focusList, f.asked, f.openOnAnswer = nil, false, "", false, false, false
+	f.res, f.indexing, f.err, f.focusList, f.asked = nil, false, "", false, false
 	return f.query()
 }
 
-// query starts the engine call for the current text.
+// query starts the engine call for the current text. A pending Enter was
+// for the text before, so it is dropped.
 func (f *finder) query() tea.Cmd {
 	f.seq++
+	f.openOnAnswer = false
 	seq, q, nav := f.seq, f.q.Value(), f.hb.nav
 	if f.cancel != nil {
 		f.cancel()

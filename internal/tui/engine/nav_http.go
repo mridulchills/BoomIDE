@@ -116,7 +116,7 @@ func (h *HTTP) Search(ctx context.Context, o SearchOpts) (SearchResponse, error)
 // File implements Navigator over /api/file.
 func (h *HTTP) File(ctx context.Context, path string, start, count int) (FileChunk, error) {
 	body, status, err := h.navGet(ctx, "/api/file", url.Values{
-		"path": {path}, "start": {strconv.Itoa(start)}, "count": {strconv.Itoa(count)},
+		"path": {path}, "start": {strconv.Itoa(start)}, "count": {strconv.Itoa(count)}, "raw": {"1"},
 	})
 	if err != nil {
 		return FileChunk{}, err
@@ -134,13 +134,14 @@ func (h *HTTP) File(ctx context.Context, path string, start, count int) (FileChu
 		Total   int      `json:"total"`
 		Start   int      `json:"start"`
 		Lines   []string `json:"lines"`
+		Raw     []string `json:"raw"`
 		Deleted bool     `json:"deleted"`
 		Image   bool     `json:"image"`
 	}
 	if err := json.Unmarshal(body, &r); err != nil {
 		return FileChunk{}, err
 	}
-	return FileChunk{Path: r.Path, Lang: r.Lang, Total: r.Total, Start: r.Start, Lines: r.Lines, Deleted: r.Deleted, Image: r.Image}, nil
+	return FileChunk{Path: r.Path, Lang: r.Lang, Total: r.Total, Start: r.Start, Lines: r.Lines, Raw: r.Raw, Deleted: r.Deleted, Image: r.Image}, nil
 }
 
 // StatusError is an engine answer other than success.

@@ -25,7 +25,10 @@ type Span struct {
 	Class string
 }
 
-var unescape = strings.NewReplacer("&lt;", "<", "&gt;", ">", "&amp;", "&")
+var (
+	unescape = strings.NewReplacer("&lt;", "<", "&gt;", ">", "&amp;", "&")
+	escape   = strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;")
+)
 
 // Parse splits one line of token markup into spans. Markup it does not
 // recognise is treated as text, so a malformed line never loses content.
@@ -61,6 +64,23 @@ func Plain(markup string) string {
 		b.WriteString(s.Text)
 	}
 	return b.String()
+}
+
+// Align returns the markup to draw for the lines raw holds: a line's markup
+// where its text is that raw line, else the raw line without colors. The
+// engine's highlighter breaks lines at a lone carriage return as well as at a
+// newline, which pushes the markup of every later line down; raw is cut on
+// newlines only, as line numbers count, so it decides what each line says.
+func Align(markup, raw []string) []string {
+	out := make([]string, len(raw))
+	for i, r := range raw {
+		if i < len(markup) && Plain(markup[i]) == r {
+			out[i] = markup[i]
+		} else {
+			out[i] = escape.Replace(r)
+		}
+	}
+	return out
 }
 
 // ClassColor maps a syntax class to its Catppuccin color; plain text gets the

@@ -37,7 +37,8 @@ type chunkMsg struct {
 // viewer is the file viewer: any file, full screen, with line numbers and
 // syntax colors, loaded a chunk at a time and drawn for the viewport only.
 // Its selection is a selection.Selection, so features that act on a selection
-// work on it as they do in a diff.
+// work on it as they do in a diff: a global key another feature binds (such
+// as `a`, send to the agent) runs that feature's action here too.
 type viewer struct {
 	hb *hub
 
@@ -142,6 +143,8 @@ func (v *viewer) Update(msg tea.Msg, h app.Host) tea.Cmd {
 	switch msg := msg.(type) {
 	case chunkMsg:
 		return v.chunkArrived(msg)
+	case app.NoticeMsg:
+		v.notice = msg.Text
 	case app.RefreshMsg:
 		// The file may have changed on disk: reload what is on screen.
 		v.gen++
@@ -188,7 +191,7 @@ func (v *viewer) chunkArrived(m chunkMsg) tea.Cmd {
 	c := m.chunk
 	v.lang, v.deleted, v.image = c.Lang, c.Deleted, c.Image
 	v.total = c.Total
-	v.chunks[m.index] = append([]string{}, c.Lines...)
+	v.chunks[m.index] = codeview.Align(c.Lines, c.Raw)
 	if !v.loaded {
 		v.loaded = true
 		v.cur = min(v.want, max(v.total-1, 0))
@@ -245,6 +248,10 @@ func (v *viewer) key(k tea.KeyPressMsg, h app.Host) tea.Cmd {
 			v.selActive = false
 		} else if v.total > 0 {
 			v.selActive, v.anchor = true, v.cur
+		}
+	default:
+		if fn, ok := v.hb.actions[act]; ok && act != ActOpen {
+			return fn(h)
 		}
 	}
 	return nil

@@ -70,7 +70,10 @@ type FileChunk struct {
 	Start int // index of Lines[0] in the file, 0-based
 	// Lines are the engine's tokenized output: HTML-escaped text where each
 	// syntax token is wrapped as <i class=NAME>...</i>.
-	Lines   []string
+	Lines []string
+	// Raw are the same lines as plain text, as the file holds them, cut on
+	// newlines only (the line numbers search reports count the same way).
+	Raw     []string
 	Deleted bool // the file is gone from disk (only its diff remains)
 	Image   bool // an image: no text to show
 }
