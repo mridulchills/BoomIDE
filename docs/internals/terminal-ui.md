@@ -253,9 +253,13 @@ in coloured lanes.
   merge-base (`git log -n<limit> <merge-base>`), class `base`. Every walk stops
   at the merge-base or at a tip, so a 2-second poll never walks the whole
   history. The parts are merged newest first, never a commit before one of
-  its children, so the lanes draw row by row; each commit has its parents. The
-  branch's and the base's commits beyond the budget are counted
-  ("… N more"); the base's older history is just cut.
+  its children, so the lanes draw row by row; each commit has its parents.
+  When the branch's or the base's new commits pass the budget, a gap row
+  follows the last listed one in its lane (`┊ … N more base commits`, or
+  `… N more commits` for the branch's; `more` counts the branch's), and the
+  lane goes on to the merge-base and joins the others there, as a commit above
+  the merge-base whose parent is not listed continues to the merge-base. The
+  base's older history is just cut.
 
 - **The base** is not assumed to be `main`. On the default branch itself the
   default branch is the base. Otherwise the engine takes the branch the

@@ -304,7 +304,7 @@ func gitBranchGraph(root string, spec graphSpec) map[string]any {
 		"available": true, "branch": spec.name, "head": head,
 		"base": spec.base, "baseHead": baseHead, "mergeBase": mergeBase,
 		"ahead": ahead, "behind": behind, "commits": commits,
-		"more": max(ahead+behind-len(own)-len(incoming), 0),
+		"more": max(ahead-len(own), 0),
 	}
 	if upHead != "" {
 		resp["upstream"] = spec.upstream

@@ -15,10 +15,12 @@ type Cell struct {
 
 // Row is the lane gutter of one commit: two cells per lane (the lane's own
 // character and the one that joins it to its neighbour), the commit's node in
-// lane Node.
+// lane Node. Gap is the gutter of the gap row after the commit, when one
+// follows it (see Lines).
 type Row struct {
 	Cells []Cell
 	Node  int
+	Gap   []Cell
 }
 
 // maxLanes is how many lanes are drawn; commits in lanes past it lose their
@@ -45,18 +47,23 @@ func (l lane) free() bool { return l.hash == "" && !l.pending }
 // Lanes that expected the same commit join into the node's lane with a "╯".
 // Every lane's colour is the class of the commit last drawn in it, except a
 // lane a merge opens for a further parent, which takes that parent's class.
+// A commit above the merge-base whose parent is not listed (its part was cut)
+// continues to the merge-base, so its lane still meets the others there; a gap
+// row in that lane stands for the commits left out.
 func Layout(g engine.Graph) []Row {
 	classOf := make(map[string]engine.Class, len(g.Commits))
 	for _, c := range g.Commits {
 		classOf[c.Hash] = c.Class
 	}
+	_, mbListed := classOf[g.MergeBase]
+	gap := gaps(g)
 	var lanes []lane
 	if g.Head != "" {
 		lanes = []lane{{hash: g.Head, class: engine.ClassHead, pending: true}}
 	}
 	rows := make([]Row, 0, len(g.Commits))
 	width := 1
-	for _, c := range g.Commits {
+	for i, c := range g.Commits {
 		before := lanes
 		var expecting []int
 		for j, l := range before {
@@ -85,6 +92,9 @@ func Layout(g engine.Graph) []Row {
 		}
 		var links []link
 		for pi, p := range c.Parents {
+			if _, listed := classOf[p]; !listed && mbListed && (c.Class != engine.ClassBase || c.Incoming) {
+				p = g.MergeBase
+			}
 			cls := c.Class
 			if pi > 0 {
 				if pc, ok := classOf[p]; ok {
@@ -164,23 +174,44 @@ func Layout(g engine.Graph) []Row {
 			after = after[:len(after)-1]
 		}
 		lanes = after
+		if gap[i] > 0 {
+			gapCells := make([]Cell, 2*len(after))
+			for j, l := range after {
+				if l.hash != "" && !l.pending {
+					r := '│'
+					if j == col {
+						r = '┊'
+					}
+					gapCells[2*j] = Cell{r, l.class}
+				}
+			}
+			rows[len(rows)-1].Gap = gapCells
+		}
 	}
 	width = min(width, maxLanes)
 	for i := range rows {
-		r := &rows[i]
-		if len(r.Cells) > 2*width {
-			r.Cells = r.Cells[:2*width]
-		}
-		for len(r.Cells) < 2*width {
-			r.Cells = append(r.Cells, Cell{})
-		}
-		for j := range r.Cells {
-			if r.Cells[j].R == 0 {
-				r.Cells[j].R = ' '
-			}
+		rows[i].Cells = fit(rows[i].Cells, width)
+		if rows[i].Gap != nil {
+			rows[i].Gap = fit(rows[i].Gap, width)
 		}
 	}
 	return rows
+}
+
+// fit makes cells exactly width lanes wide, blank cells as spaces.
+func fit(cells []Cell, width int) []Cell {
+	if len(cells) > 2*width {
+		cells = cells[:2*width]
+	}
+	for len(cells) < 2*width {
+		cells = append(cells, Cell{})
+	}
+	for j := range cells {
+		if cells[j].R == 0 {
+			cells[j].R = ' '
+		}
+	}
+	return cells
 }
 
 func indexOf(lanes []lane, hash string) int {

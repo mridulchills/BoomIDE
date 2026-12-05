@@ -53,8 +53,9 @@ func TestLinesOrderAndKinds(t *testing.T) {
 	}
 	g := sample()
 	g.Upstream, g.More = "", 4
-	if got := kinds(g); got[1] != KindCommit || got[len(got)-1] != KindMore {
-		t.Errorf("no upstream, no incoming, more: %v", got)
+	// The branch's commits left out show after its last listed one (ccc3).
+	if got := kinds(g); got[1] != KindCommit || got[5] != KindGap || got[6] != KindCommit || Lines(g)[5].Commit != 3 {
+		t.Errorf("no upstream, more: %v", got)
 	}
 	g.Commits = nil
 	if got := kinds(g); got[1] != KindNote {
@@ -103,9 +104,9 @@ func TestEnsureVisible(t *testing.T) {
 		t.Errorf("scrolls down by the smallest amount to show the commit: %d", got)
 	}
 	more := sample()
-	more.More = 2
-	if got := EnsureVisible(Lines(more), 0, 5, 3); got != 6 {
-		t.Errorf("the last commit brings the \"more\" row into view: %d", got)
+	more.More, more.Commits = 2, more.Commits[:4]
+	if got := EnsureVisible(Lines(more), 0, 3, 3); got != 4 {
+		t.Errorf("the last commit brings the gap row after it into view: %d", got)
 	}
 	if got := EnsureVisible(lines, 4, 0, 3); got != 0 {
 		t.Errorf("the first commit brings the summary into view: %d", got)
@@ -194,8 +195,40 @@ func TestRenderWithoutUpstreamAndUnavailable(t *testing.T) {
 	}
 	more := sample()
 	more.More = 12
-	if s := plain(Render(more, Lines(more), Params{Width: 50, Height: 9}, th)); !strings.Contains(s, "… 12 more") {
+	if s := plain(Render(more, Lines(more), Params{Width: 50, Height: 9}, th)); !strings.Contains(s, "… 12 more commits") {
 		t.Errorf("more:\n%s", s)
+	}
+}
+
+func TestCutLanesShowAGapAndMeetAtTheMergeBase(t *testing.T) {
+	th := theme.Mocha()
+	inc := func(hash, parent string) engine.GraphCommit {
+		c := gc(hash, bs, parent)
+		c.Incoming = true
+		return c
+	}
+	render := func(g engine.Graph) []string {
+		lines := Lines(g)
+		return strings.Split(plain(Render(g, lines, Params{Width: 60, Height: len(lines)}, th)), "\n")
+	}
+	// The base gained 5 commits and only its newest 2 are listed: a gap row in
+	// its lane stands for the other 3, and the lane meets the branch's at the
+	// merge-base instead of running beside the history under it.
+	g := engine.Graph{Available: true, Name: "feat", Head: "h2", Base: "main", BaseHead: "b5", MergeBase: "mb", Ahead: 2, Behind: 5,
+		Commits: []engine.GraphCommit{inc("b5", "b4"), inc("b4", "b3"), gc("h2", hd, "h1"), gc("h1", hd, "mb"), gc("mb", bs, "o1"), gc("o1", bs)}}
+	out := render(g)
+	if len(out) != 8 || !strings.HasPrefix(out[3], "   ┊ ") || !strings.Contains(out[3], "… 3 more base commits") {
+		t.Fatalf("no gap row after the last listed base commit:\n%s", strings.Join(out, "\n"))
+	}
+	if !strings.HasPrefix(out[4], " ● │  h2") || !strings.HasPrefix(out[6], " ○─╯  mb") || strings.Contains(out[7], "│") {
+		t.Errorf("the base lane does not meet the branch at the merge-base:\n%s", strings.Join(out, "\n"))
+	}
+	// The branch's own commits cut the same way.
+	g = engine.Graph{Available: true, Name: "feat", Head: "h3", Base: "main", BaseHead: "b1", MergeBase: "mb", Ahead: 7, Behind: 1, More: 5,
+		Commits: []engine.GraphCommit{inc("b1", "mb"), gc("h3", hd, "h2"), gc("h2", hd, "h1"), gc("mb", bs)}}
+	out = render(g)
+	if len(out) != 6 || !strings.HasPrefix(out[4], " ┊ │ ") || !strings.Contains(out[4], "… 5 more commits") || !strings.HasPrefix(out[5], " ○─╯  mb") {
+		t.Errorf("the branch's cut lane:\n%s", strings.Join(out, "\n"))
 	}
 }
 

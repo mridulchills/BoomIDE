@@ -13,13 +13,16 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
 
 	"px0/internal/tui/app"
+	"px0/internal/tui/branchgraph"
 	"px0/internal/tui/engine"
 	"px0/internal/tui/gitactions"
 	"px0/internal/tui/keymap"
 	"px0/internal/tui/nav"
 	"px0/internal/tui/prreview"
+	"px0/internal/tui/theme"
 )
 
 func httpGetJSON(t *testing.T, url string) map[string]any {
@@ -212,9 +215,9 @@ func TestTUIGraphKeepsTheBranchsCommitsWhenTheBaseMovedALot(t *testing.T) {
 			history++
 		}
 	}
-	// The base's new commits are cut at the limit and counted; the merge-base
-	// still shows under them.
-	if incoming != 100 || history != 1 || g.More != 20 {
+	// The base's new commits are cut at the limit; the merge-base still shows
+	// under them.
+	if incoming != 100 || history != 1 || g.More != 0 {
 		t.Errorf("incoming %d, history %d, more %d", incoming, history, g.More)
 	}
 	if i, ok := row[g.MergeBase]; !ok || i != len(g.Commits)-1 {
@@ -226,6 +229,24 @@ func TestTUIGraphKeepsTheBranchsCommitsWhenTheBaseMovedALot(t *testing.T) {
 				t.Errorf("%s is listed before its child %s", g.Commits[j].Subject, c.Subject)
 			}
 		}
+	}
+	// In the panel the base lane shows the 20 commits left out right after its
+	// last listed one, runs beside the branch's commits and meets the branch's
+	// lane at the merge-base.
+	lines := branchgraph.Lines(g)
+	panel := branchgraph.Render(g, lines, branchgraph.Params{Width: 100, Height: len(lines)}, theme.Mocha())
+	for k := range panel {
+		panel[k] = ansi.Strip(panel[k])
+	}
+	at20 := branchgraph.LineOf(lines, row[g.Commits[99].Hash])
+	if g.Commits[99].Subject != "main 20" || !strings.HasPrefix(panel[at20+1], "   ┊  … 20 more base commits") {
+		t.Fatalf("no gap after the last listed base commit:\n%s", strings.Join(panel[at20-1:], "\n"))
+	}
+	if own2 := panel[at20+2]; !strings.HasPrefix(own2, " ● │") || !strings.Contains(own2, "own 2") {
+		t.Errorf("the branch's tip beside the base lane: %q", own2)
+	}
+	if mb := panel[branchgraph.LineOf(lines, row[g.MergeBase])]; !strings.HasPrefix(mb, " ○─╯") {
+		t.Errorf("the lanes do not meet at the merge-base: %q", mb)
 	}
 }
 

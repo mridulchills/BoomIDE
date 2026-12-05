@@ -24,22 +24,26 @@ import (
 // Kind says what a line of the panel is.
 type Kind int
 
-// The line kinds, in the order they appear.
+// The line kinds.
 const (
 	KindBranch   Kind = iota // branch name, base, ahead and behind
 	KindUpstream             // the upstream and how far apart they are
 	KindNote                 // a sentence: why there is no graph, nothing ahead
 	KindCommit               // one commit
-	KindMore                 // "N more commits" past the listed ones
+	KindGap                  // "N more commits" of the branch or the base that are not listed
 )
 
 // Line is one row of the panel.
 type Line struct {
-	Kind   Kind
-	Commit int // index into Graph.Commits for KindCommit, else -1
+	Kind Kind
+	// Commit indexes Graph.Commits: the commit of a KindCommit line, the one a
+	// KindGap line follows; -1 otherwise.
+	Commit int
 }
 
-// Lines flattens a graph into the panel's rows.
+// Lines flattens a graph into the panel's rows. When the branch's own commits
+// or the base's new ones are cut, a gap row follows the last listed one, in its
+// lane, on its way to the merge-base.
 func Lines(g engine.Graph) []Line {
 	if !g.Available {
 		return []Line{{Kind: KindNote, Commit: -1}}
@@ -51,11 +55,35 @@ func Lines(g engine.Graph) []Line {
 	if len(g.Commits) == 0 {
 		out = append(out, Line{Kind: KindNote, Commit: -1})
 	}
+	gap := gaps(g)
 	for i := range g.Commits {
 		out = append(out, Line{Kind: KindCommit, Commit: i})
+		if gap[i] > 0 {
+			out = append(out, Line{Kind: KindGap, Commit: i})
+		}
 	}
-	if g.More > 0 {
-		out = append(out, Line{Kind: KindMore, Commit: -1})
+	return out
+}
+
+// gaps maps a commit to how many commits of its part are left out after it:
+// the branch's own past its last listed one (Graph.More) and the base's new
+// ones past its last listed one (Graph.Behind minus those listed).
+func gaps(g engine.Graph) map[int]int {
+	lastOwn, lastIn, listedIn := -1, -1, 0
+	for i, c := range g.Commits {
+		switch {
+		case c.Class == engine.ClassHead:
+			lastOwn = i
+		case c.Incoming:
+			lastIn, listedIn = i, listedIn+1
+		}
+	}
+	out := map[int]int{}
+	if lastOwn >= 0 && g.More > 0 {
+		out[lastOwn] = g.More
+	}
+	if lastIn >= 0 && g.Behind > listedIn {
+		out[lastIn] = g.Behind - listedIn
 	}
 	return out
 }
@@ -122,7 +150,7 @@ func EnsureVisible(lines []Line, scroll, commit, height int) int {
 	return min(max(scroll, 0), max(len(lines)-height, 0))
 }
 
-// trailing counts the rows after the last commit (the "more" row).
+// trailing counts the rows after the last commit (a gap row).
 func trailing(lines []Line) int {
 	n := 0
 	for i := len(lines) - 1; i >= 0 && lines[i].Kind != KindCommit; i-- {
@@ -202,8 +230,16 @@ func row(g engine.Graph, rows []Row, l Line, p Params, th theme.Theme) string {
 	case KindNote:
 		text := " " + Note(g)
 		return pad(ansi.Truncate(theme.Paint(text, th.Subtext, bg, false), w, "…"), w, bg)
-	case KindMore:
-		s := theme.Paint(fmt.Sprintf(" ┊ … %d more", g.More), th.Overlay, bg, false)
+	case KindGap:
+		what := "base commits"
+		if g.Commits[l.Commit].Class == engine.ClassHead {
+			what = "commits"
+		}
+		s := " "
+		if l.Commit < len(rows) {
+			s += cells(rows[l.Commit].Gap, -1, "", bg, th)
+		}
+		s += theme.Paint(fmt.Sprintf(" … %d more %s", gaps(g)[l.Commit], what), th.Overlay, bg, false)
 		return pad(ansi.Truncate(s, w, "…"), w, bg)
 	}
 	return commitRow(g, rows, l.Commit, l.Commit == p.Cursor, p, th)
@@ -266,13 +302,17 @@ func Gutter(g engine.Graph, rows []Row, i int, bg color.Color, th theme.Theme) s
 	if i < 0 || i >= len(rows) {
 		return ""
 	}
-	r := rows[i]
+	return cells(rows[i].Cells, rows[i].Node, Glyph(g.Commits[i]), bg, th)
+}
+
+// cells paints a lane gutter, with glyph as the node in lane node (-1: none).
+func cells(cs []Cell, node int, glyph string, bg color.Color, th theme.Theme) string {
 	var sb strings.Builder
-	for j, cell := range r.Cells {
+	for j, cell := range cs {
 		ch := string(cell.R)
 		bold := false
-		if j == 2*r.Node {
-			ch, bold = Glyph(g.Commits[i]), true
+		if j == 2*node {
+			ch, bold = glyph, true
 		}
 		if cell.R == ' ' {
 			sb.WriteString(theme.Paint(ch, nil, bg, false))
