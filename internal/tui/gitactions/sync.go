@@ -21,7 +21,13 @@ func (f *feature) pull(h app.Host) tea.Cmd {
 	return f.network(h, "Pulling…", "Pulled", "Pull failed: ", f.git.Pull)
 }
 
-// network runs a push or pull: one at a time, with a progress notice while it
+// fetch updates the remote the graph's base lives on, so the base lane moves.
+// The reviewer asks for it with a key; nothing fetches in the background.
+func (f *feature) fetch(h app.Host) tea.Cmd {
+	return f.network(h, "Fetching…", "Fetched", "Fetch failed: ", f.git.Fetch)
+}
+
+// network runs a push, pull or fetch: one at a time, with a progress notice while it
 // runs and the engine's own error text if it fails.
 func (f *feature) network(h app.Host, busy, done, failed string, call func(ctx context.Context) (string, error)) tea.Cmd {
 	if f.syncing {

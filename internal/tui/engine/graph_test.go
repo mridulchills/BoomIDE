@@ -17,8 +17,8 @@ func TestHTTPGraphAndBases(t *testing.T) {
 			t.Errorf("limit = %q", r.URL.Query().Get("limit"))
 		}
 		w.Write([]byte(`{"available":true,"branch":"feat","head":"h","base":"origin/dev","baseHead":"bh","mergeBase":"mb",
-			"ahead":2,"behind":1,"upstream":"origin/feat","upstreamAhead":1,"upstreamBehind":3,"more":4,
-			"commits":[{"hash":"aaa","short":"aa","subject":"s","author":"A","date":"now","merge":true,"unpushed":true}]}`))
+			"ahead":2,"behind":1,"upstream":"origin/feat","upstreamHead":"uh","upstreamAhead":1,"upstreamBehind":3,"more":4,
+			"commits":[{"hash":"aaa","short":"aa","subject":"s","author":"A","date":"now","merge":true,"unpushed":true,"parents":["bbb","ccc"],"class":"head","incoming":false}]}`))
 	})
 	mux.HandleFunc("/api/tui/bases", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodPost {
@@ -39,8 +39,8 @@ func TestHTTPGraphAndBases(t *testing.T) {
 
 	g, err := h.Graph(context.Background())
 	want := Graph{Available: true, Name: "feat", Head: "h", Base: "origin/dev", BaseHead: "bh", MergeBase: "mb", Ahead: 2, Behind: 1,
-		Upstream: "origin/feat", UpAhead: 1, UpBehind: 3, More: 4,
-		Commits: []GraphCommit{{Hash: "aaa", Short: "aa", Subject: "s", Author: "A", Date: "now", Merge: true, Unpushed: true}}}
+		Upstream: "origin/feat", UpHead: "uh", UpAhead: 1, UpBehind: 3, More: 4,
+		Commits: []GraphCommit{{Hash: "aaa", Short: "aa", Subject: "s", Author: "A", Date: "now", Merge: true, Unpushed: true, Parents: []string{"bbb", "ccc"}, Class: ClassHead}}}
 	if err != nil || !reflect.DeepEqual(g, want) {
 		t.Errorf("graph = %+v, %v", g, err)
 	}

@@ -88,6 +88,9 @@ type Git interface {
 	// (never merges) and returns the engine's one-line result.
 	Push(ctx context.Context) error
 	Pull(ctx context.Context) (string, error)
+	// Fetch updates the remote the branch graph's base lives on, without
+	// touching the branch or the working tree.
+	Fetch(ctx context.Context) (string, error)
 
 	// Unpushed lists commits ahead of the tracking branch. CommitFiles lists
 	// what one changed, CommitInfo describes it, CommitDiff reads one file's

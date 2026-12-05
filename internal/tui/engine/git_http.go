@@ -85,6 +85,17 @@ func (h *HTTP) Pull(ctx context.Context) (string, error) {
 	return r.Message, nil
 }
 
+// Fetch implements Git.
+func (h *HTTP) Fetch(ctx context.Context) (string, error) {
+	var r struct {
+		Message string `json:"message"`
+	}
+	if err := h.post(ctx, "/api/tui/fetch", nil, &r); err != nil {
+		return "", err
+	}
+	return r.Message, nil
+}
+
 // SuggestMessage implements Git: it starts the engine's commit-message agent
 // job and polls it to completion.
 func (h *HTTP) SuggestMessage(ctx context.Context) (string, error) {
