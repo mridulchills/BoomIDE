@@ -16,8 +16,15 @@ import (
 
 func graphOf(hashes ...string) engine.Graph {
 	g := engine.Graph{Available: true, Name: "feat/x", Base: "origin/dev", MergeBase: "9f8e7d6c5b4a", Ahead: len(hashes), Upstream: "origin/feat/x"}
-	for _, h := range hashes {
-		g.Commits = append(g.Commits, engine.GraphCommit{Hash: h, Short: h, Subject: "subject " + h, Author: "Bob", Date: "2 hours ago"})
+	if len(hashes) > 0 {
+		g.Head = hashes[0]
+	}
+	for i, h := range hashes {
+		c := engine.GraphCommit{Hash: h, Short: h, Subject: "subject " + h, Author: "Bob", Date: "2 hours ago", Class: engine.ClassHead}
+		if i+1 < len(hashes) {
+			c.Parents = []string{hashes[i+1]}
+		}
+		g.Commits = append(g.Commits, c)
 	}
 	return g
 }
@@ -100,8 +107,7 @@ func TestGraphPanelSplitsTheFileListPane(t *testing.T) {
 	h.must("Branch graph")
 	h.must("feat/x → origin/dev")
 	h.must("subject aaa1")
-	h.must("HEAD")
-	h.must("◆ origin/dev  merge-base 9f8e7d6")
+	h.must("[feat/x]")
 	if l := h.m.lay; l.listH+l.graphH != l.bodyH || l.graphH < minGraphH || l.listH < minFilesH || l.graphTop != l.bodyTop+l.listH {
 		t.Errorf("layout = %+v", l)
 	}
@@ -308,7 +314,7 @@ func TestGraphRefreshesOnItsOwnWhenTheAgentCommits(t *testing.T) {
 	g.Name, g.Base, g.Behind, g.UpAhead = "other", "origin/main", 3, 2
 	gf.SetGraph(g)
 	h.eventually("other → origin/main")
-	h.must("↓ 3 new commits on origin/main")
+	h.must("↓3")
 	h.must("upstream origin/feat/x ↑2")
 }
 
@@ -435,7 +441,7 @@ func TestGraphScrollsToTheCursor(t *testing.T) {
 	if y := len(h.m.gLines) - 1; h.m.gScroll+rows < y {
 		t.Errorf("scroll %d of %d rows", h.m.gScroll, len(h.m.gLines))
 	}
-	h.must("merge-base") // the end of the graph is in view
+	h.must("subject " + hs[len(hs)-1]) // the end of the graph is in view
 	h.send(tea.WindowSizeMsg{Width: 140, Height: 60})
 	if h.m.gScroll+h.m.lay.graphRows() > len(h.m.gLines) && h.m.gScroll != 0 {
 		t.Errorf("scroll not clamped: %d", h.m.gScroll)

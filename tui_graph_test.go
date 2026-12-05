@@ -5,6 +5,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -52,6 +55,17 @@ func (e *gitEnv) commitOn(name, msg string) {
 	e.git("commit", "-q", "-m", msg)
 }
 
+// ownCommits are the graph's commits that belong to the branch alone.
+func ownCommits(g engine.Graph) []engine.GraphCommit {
+	var out []engine.GraphCommit
+	for _, c := range g.Commits {
+		if c.Class == engine.ClassHead {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
 func TestTUIGraphWithoutUpstream(t *testing.T) {
 	e := newGitEnv(t)
 	e.commitOn("a.txt", "init")
@@ -68,15 +82,27 @@ func TestTUIGraphWithoutUpstream(t *testing.T) {
 	if g.Name != "feature" || g.Base != "main" || g.Ahead != 2 || g.Behind != 1 || g.Upstream != "" || g.More != 0 {
 		t.Errorf("graph = %+v", g)
 	}
-	if len(g.Commits) != 2 || g.Commits[0].Subject != "feature two" || g.Commits[1].Subject != "feature one" {
-		t.Fatalf("commits = %+v", g.Commits)
-	}
+	// One list: the branch's two commits, the commit main gained since, and
+	// main's history under the merge-base.
+	bySubject := map[string]engine.GraphCommit{}
 	for _, c := range g.Commits {
+		bySubject[c.Subject] = c
 		if c.Unpushed || c.Merge || len(c.Hash) != 40 || c.Short == "" || c.Author != "t" || c.Date == "" {
 			t.Errorf("commit = %+v", c)
 		}
 	}
-	if g.Head != g.Commits[0].Hash || g.MergeBase == "" || g.BaseHead == "" || g.BaseHead == g.Head {
+	if len(g.Commits) != 4 || len(bySubject) != 4 {
+		t.Fatalf("commits = %+v", g.Commits)
+	}
+	two, one, moved, init := bySubject["feature two"], bySubject["feature one"], bySubject["main moves"], bySubject["init"]
+	if two.Class != engine.ClassHead || one.Class != engine.ClassHead || moved.Class != engine.ClassBase || !moved.Incoming ||
+		init.Class != engine.ClassBase || init.Incoming || len(init.Parents) != 0 {
+		t.Errorf("classes: %+v %+v %+v %+v", two, one, moved, init)
+	}
+	if len(two.Parents) != 1 || two.Parents[0] != one.Hash || one.Parents[0] != init.Hash || moved.Parents[0] != init.Hash {
+		t.Errorf("parents: %+v %+v %+v", two, one, moved)
+	}
+	if g.Head != two.Hash || g.BaseHead != moved.Hash || g.MergeBase != init.Hash || g.UpHead != "" {
 		t.Errorf("shas = %+v", g)
 	}
 }
@@ -93,10 +119,10 @@ func TestTUIGraphWithUpstreamMarksUnpushedCommits(t *testing.T) {
 	if err != nil || !g.Available || g.Base != "origin/main" || g.Upstream != "origin/topic" {
 		t.Fatalf("graph = %+v, %v", g, err)
 	}
-	if g.UpAhead != 2 || g.UpBehind != 0 || g.Ahead != 3 || len(g.Commits) != 3 {
+	if g.UpAhead != 2 || g.UpBehind != 0 || g.Ahead != 3 || len(g.Commits) != 4 {
 		t.Errorf("counts = %+v", g)
 	}
-	want := []bool{true, true, false}
+	want := []bool{true, true, false, false}
 	for i, cm := range g.Commits {
 		if cm.Unpushed != want[i] {
 			t.Errorf("commit %d (%s) unpushed = %v", i, cm.Subject, cm.Unpushed)
@@ -130,7 +156,7 @@ func TestTUIGraphLimitsCommitsAndCountsTheRest(t *testing.T) {
 		t.Errorf("resp = %v", resp)
 	}
 	resp = httpGetJSON(t, base+"/api/tui/graph?limit=junk")
-	if len(resp["commits"].([]any)) != 5 {
+	if len(resp["commits"].([]any)) != 6 {
 		t.Errorf("a bad limit falls back to the default: %v", resp)
 	}
 }
@@ -179,7 +205,7 @@ func TestTUIGraphBaseIsTheBranchItWasCutFrom(t *testing.T) {
 	e.commitOn("f.txt", "feature work")
 	c := e.client()
 	g, err := c.Graph(ctx(t))
-	if err != nil || !g.Available || g.Base != "origin/dev" || g.Ahead != 1 || len(g.Commits) != 1 || g.Commits[0].Subject != "feature work" {
+	if err != nil || !g.Available || g.Base != "origin/dev" || g.Ahead != 1 || len(ownCommits(g)) != 1 || ownCommits(g)[0].Subject != "feature work" {
 		t.Fatalf("graph = %+v, %v", g, err)
 	}
 	b, err := c.Branch(ctx(t))
@@ -249,7 +275,7 @@ func TestTUIGraphBaseOfStackedBranches(t *testing.T) {
 	}
 	// feat2's reflog says it was created from feat.
 	e.git("checkout", "-q", "feat2")
-	if g, _ = c.Graph(cx); g.Base != "feat" || g.Ahead != 1 || len(g.Commits) != 1 || g.Commits[0].Subject != "feat2 own" {
+	if g, _ = c.Graph(cx); g.Base != "feat" || g.Ahead != 1 || len(ownCommits(g)) != 1 || ownCommits(g)[0].Subject != "feat2 own" {
 		t.Errorf("feat2 graph = %+v", g)
 	}
 	if b, _ := c.Branch(cx); b.Base != "feat" {
@@ -290,7 +316,7 @@ func TestTUIGraphBaseOfABranchCutWithoutAStartPoint(t *testing.T) {
 	c := e.client()
 	cx := ctx(t)
 	g, err := c.Graph(cx)
-	if err != nil || g.Base != "feat-a" || g.Ahead != 2 || len(g.Commits) != 2 || g.Commits[1].Subject != "feat-b 1" {
+	if err != nil || g.Base != "feat-a" || g.Ahead != 2 || len(ownCommits(g)) != 2 || ownCommits(g)[1].Subject != "feat-b 1" {
 		t.Fatalf("feat-b graph = %+v, %v", g, err)
 	}
 	if b, _ := c.Branch(cx); b.Base != "feat-a" || len(b.Files) != 2 {
@@ -314,7 +340,7 @@ func TestTUIGraphBaseFromAStaleLocalBranch(t *testing.T) {
 	// main's commit as the branch's.
 	e.git("rebase", "-q", "origin/main")
 	g, err := e.client().Graph(ctx(t))
-	if err != nil || g.Base != "origin/main" || g.Ahead != 1 || len(g.Commits) != 1 || g.Commits[0].Subject != "feat work" {
+	if err != nil || g.Base != "origin/main" || g.Ahead != 1 || len(ownCommits(g)) != 1 || ownCommits(g)[0].Subject != "feat work" {
 		t.Errorf("graph = %+v, %v", g, err)
 	}
 }
@@ -491,13 +517,13 @@ func TestTUIGraphInAPullRequestReview(t *testing.T) {
 	if err != nil || !g.Available {
 		t.Fatalf("graph = %+v, %v", g, err)
 	}
-	if g.Name != "pr-branch" || g.Base != "main" || g.MergeBase != mainSHA || g.Ahead != 3 || len(g.Commits) != 3 {
+	if g.Name != "pr-branch" || g.Base != "main" || g.MergeBase != mainSHA || g.Ahead != 3 || len(ownCommits(g)) != 3 {
 		t.Errorf("graph = %+v", g)
 	}
 	if g.Upstream != "PR #7 head" || g.UpAhead != 1 || g.UpBehind != 0 {
 		t.Errorf("upstream = %q ahead %d behind %d", g.Upstream, g.UpAhead, g.UpBehind)
 	}
-	if !g.Commits[0].Unpushed || g.Commits[1].Unpushed || g.Commits[0].Subject != "my fix on top" {
+	if !ownCommits(g)[0].Unpushed || ownCommits(g)[1].Unpushed || ownCommits(g)[0].Subject != "my fix on top" {
 		t.Errorf("commits = %+v", g.Commits)
 	}
 	// A pull request's base is fixed.
@@ -549,8 +575,8 @@ func TestTUIGraphAndBranchViewFollowCommitsWithoutAKeyPress(t *testing.T) {
 	s.waitFor("feature vs dev")
 	s.waitFor("f1.txt")
 	e.commitOn("f2.txt", "second feature commit")
-	s.waitFor("second feature commit") // the graph
-	s.waitFor("f2.txt")                // the B view, which was already open
+	s.waitFor("second feature") // the graph
+	s.waitFor("f2.txt")         // the B view, which was already open
 	e.commitOn("f3.txt", "third feature commit")
 	s.waitFor("f3.txt")
 	s.waitFor("↑3")
@@ -624,4 +650,90 @@ func TestTUIGraphFollowsAPullRequestSwitch(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.waitFor("No graph")
+}
+
+func TestTUIFetchMovesTheBaseLaneAndNothingElse(t *testing.T) {
+	e, bare := remoteEnv(t)
+	e.git("checkout", "-q", "-b", "feature")
+	e.commitOn("f.txt", "feature work")
+	c := e.client()
+	cx := ctx(t)
+	g, err := c.Graph(cx)
+	if err != nil || g.Base != "origin/main" || g.Behind != 0 || len(g.Commits) != 2 {
+		t.Fatalf("graph = %+v, %v", g, err)
+	}
+	// Someone else lands a commit on main. Until a fetch, nothing sees it, however
+	// long the graph is read.
+	other := t.TempDir()
+	run := func(dir string, args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	if out, err := exec.Command("git", "clone", "-q", bare, other).CombinedOutput(); err != nil {
+		t.Fatalf("clone: %v\n%s", err, out)
+	}
+	run(other, "config", "user.email", "o@o")
+	run(other, "config", "user.name", "o")
+	if err := os.WriteFile(filepath.Join(other, "m.txt"), []byte("m\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	run(other, "add", "-A")
+	run(other, "commit", "-q", "-m", "main moves on")
+	run(other, "push", "-q", "origin", "main")
+	if g, _ = c.Graph(cx); g.Behind != 0 || len(g.Commits) != 2 {
+		t.Fatalf("the graph moved without a fetch: %+v", g)
+	}
+	branchBefore := strings.TrimSpace(e.git("rev-parse", "HEAD"))
+
+	msg, err := c.Fetch(cx)
+	if err != nil || msg != "fetched origin" {
+		t.Fatalf("fetch = %q, %v", msg, err)
+	}
+	g, _ = c.Graph(cx)
+	if g.Behind != 1 || g.Ahead != 1 || len(g.Commits) != 3 {
+		t.Fatalf("after the fetch: %+v", g)
+	}
+	var moved engine.GraphCommit
+	for _, cm := range g.Commits {
+		if cm.Subject == "main moves on" {
+			moved = cm
+		}
+	}
+	if !moved.Incoming || moved.Class != engine.ClassBase || moved.Hash != g.BaseHead {
+		t.Errorf("the new base commit: %+v", moved)
+	}
+	if strings.TrimSpace(e.git("rev-parse", "HEAD")) != branchBefore || strings.TrimSpace(e.git("branch", "--show-current")) != "feature" {
+		t.Error("a fetch moved the branch")
+	}
+	if _, err := os.Stat(filepath.Join(e.dir, "m.txt")); err == nil {
+		t.Error("a fetch touched the working tree")
+	}
+}
+
+func TestTUIFetchRefusals(t *testing.T) {
+	e := newGitEnv(t)
+	e.commitOn("a.txt", "init")
+	e.git("checkout", "-q", "-b", "feature")
+	e.commitOn("f.txt", "feature work")
+	_, err := e.client().Fetch(ctx(t))
+	if err == nil || !strings.Contains(err.Error(), "local branch") {
+		t.Errorf("a local base has no remote to fetch: %v", err)
+	}
+	r, _ := remoteEnv(t)
+	r.git("remote", "set-url", "origin", filepath.Join(t.TempDir(), "missing.git"))
+	if _, err := r.client().Fetch(ctx(t)); err == nil || !strings.Contains(err.Error(), "git fetch origin") {
+		t.Errorf("a fetch that fails shows git's reason: %v", err)
+	}
+	// GET is not a fetch.
+	base, stop, err := startTUIEngine(e.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stop()
+	if got := httpStatus(t, http.MethodGet, base+"/api/tui/fetch"); got == http.StatusOK {
+		t.Errorf("GET /api/tui/fetch = %d", got)
+	}
 }

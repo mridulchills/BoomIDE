@@ -1,6 +1,9 @@
 // Package branchgraph lays out the branch graph panel: the checked-out branch
-// against its base, its commits since the merge-base drawn as one line of
-// nodes (newest first), and where it stands against its upstream.
+// against its base, drawn the way VS Code's Source Control Graph draws it. The
+// commits are one list, newest first, in coloured lanes: the branch's own
+// commits in one colour, the base's (the commits the branch lacks and the
+// history under the merge-base) in another, the upstream's in a third, with the
+// lanes splitting where the branch left the base. Ref labels mark the tips.
 //
 // Like filelist it is pure: it turns an engine.Graph and a viewport into rows,
 // and rows back into commits. The app owns the state (cursor, scroll) and the
@@ -28,8 +31,6 @@ const (
 	KindNote                 // a sentence: why there is no graph, nothing ahead
 	KindCommit               // one commit
 	KindMore                 // "N more commits" past the listed ones
-	KindBase                 // the merge-base, where the branch meets the base
-	KindIncoming             // commits the base has that the branch does not
 )
 
 // Line is one row of the panel.
@@ -55,10 +56,6 @@ func Lines(g engine.Graph) []Line {
 	}
 	if g.More > 0 {
 		out = append(out, Line{Kind: KindMore, Commit: -1})
-	}
-	out = append(out, Line{Kind: KindBase, Commit: -1})
-	if g.Behind > 0 {
-		out = append(out, Line{Kind: KindIncoming, Commit: -1})
 	}
 	return out
 }
@@ -114,7 +111,7 @@ func EnsureVisible(lines []Line, scroll, commit, height int) int {
 		top = 0
 	}
 	if y == len(lines)-1-trailing(lines) {
-		bottom = len(lines) - 1 // the last commit brings the merge-base into view
+		bottom = len(lines) - 1 // the last commit brings the rows after it into view
 	}
 	if top < scroll {
 		scroll = top
@@ -125,8 +122,7 @@ func EnsureVisible(lines []Line, scroll, commit, height int) int {
 	return min(max(scroll, 0), max(len(lines)-height, 0))
 }
 
-// trailing counts the rows after the last commit (the "more" row, the
-// merge-base and the incoming count).
+// trailing counts the rows after the last commit (the "more" row).
 func trailing(lines []Line) int {
 	n := 0
 	for i := len(lines) - 1; i >= 0 && lines[i].Kind != KindCommit; i-- {
@@ -174,28 +170,29 @@ func pad(s string, width int, bg color.Color) string {
 // Render returns Params.Height rows, each exactly Params.Width cells wide.
 func Render(g engine.Graph, lines []Line, p Params, th theme.Theme) []string {
 	out := make([]string, 0, p.Height)
+	rows := Layout(g)
 	for y := 0; y < p.Height; y++ {
 		i := p.Scroll + y
 		if i >= len(lines) {
 			out = append(out, pad("", p.Width, th.Mantle))
 			continue
 		}
-		out = append(out, row(g, lines[i], p, th))
+		out = append(out, row(g, rows, lines[i], p, th))
 	}
 	return out
 }
 
-func row(g engine.Graph, l Line, p Params, th theme.Theme) string {
+func row(g engine.Graph, rows []Row, l Line, p Params, th theme.Theme) string {
 	bg := th.Mantle
 	w := p.Width
 	switch l.Kind {
 	case KindBranch:
-		s := theme.Paint(" "+orHead(g.Name), th.Lavender, bg, true) +
-			theme.Paint(" → ", th.Overlay, bg, false) + theme.Paint(g.Base, th.Blue, bg, false) +
+		s := theme.Paint(" "+orHead(g.Name), ClassColor(engine.ClassHead, th), bg, true) +
+			theme.Paint(" → ", th.Overlay, bg, false) + theme.Paint(g.Base, ClassColor(engine.ClassBase, th), bg, false) +
 			counts(g.Ahead, g.Behind, th, bg)
 		return pad(ansi.Truncate(s, w, "…"), w, bg)
 	case KindUpstream:
-		s := theme.Paint("   upstream ", th.Overlay, bg, false) + theme.Paint(g.Upstream, th.Teal, bg, false)
+		s := theme.Paint("   upstream ", th.Overlay, bg, false) + theme.Paint(g.Upstream, ClassColor(engine.ClassRemote, th), bg, false)
 		if g.UpAhead == 0 && g.UpBehind == 0 {
 			s += theme.Paint(" ✓", th.Green, bg, false)
 		} else {
@@ -208,22 +205,11 @@ func row(g engine.Graph, l Line, p Params, th theme.Theme) string {
 	case KindMore:
 		s := theme.Paint(fmt.Sprintf(" ┊ … %d more", g.More), th.Overlay, bg, false)
 		return pad(ansi.Truncate(s, w, "…"), w, bg)
-	case KindBase:
-		s := theme.Paint(" ◆ ", th.Blue, bg, true) + theme.Paint(g.Base, th.Blue, bg, false) +
-			theme.Paint("  merge-base "+short(g.MergeBase), th.Overlay, bg, false)
-		return pad(ansi.Truncate(s, w, "…"), w, bg)
-	case KindIncoming:
-		noun := "commits"
-		if g.Behind == 1 {
-			noun = "commit"
-		}
-		s := theme.Paint(fmt.Sprintf("   ↓ %d new %s on %s", g.Behind, noun, g.Base), th.Peach, bg, false)
-		return pad(ansi.Truncate(s, w, "…"), w, bg)
 	}
-	return commitRow(g, l.Commit, l.Commit == p.Cursor, p, th)
+	return commitRow(g, rows, l.Commit, l.Commit == p.Cursor, p, th)
 }
 
-func commitRow(g engine.Graph, i int, cursor bool, p Params, th theme.Theme) string {
+func commitRow(g engine.Graph, rows []Row, i int, cursor bool, p Params, th theme.Theme) string {
 	c := g.Commits[i]
 	bg := th.Mantle
 	if cursor {
@@ -232,21 +218,9 @@ func commitRow(g engine.Graph, i int, cursor bool, p Params, th theme.Theme) str
 			bg = th.Surface1
 		}
 	}
-	glyph, gfg := "●", th.Blue
-	switch {
-	case c.Merge:
-		glyph = "◎"
-	}
-	if g.Upstream != "" {
-		if c.Unpushed {
-			gfg = th.Peach
-		} else {
-			gfg, glyph = th.Green, map[bool]string{true: "◎", false: "○"}[c.Merge]
-		}
-	}
-	head := theme.Paint(" "+glyph+" ", gfg, bg, true) + theme.Paint(c.Short, th.Yellow, bg, false) + theme.Paint(" ", nil, bg, false)
-	if i == 0 {
-		head += theme.Paint("HEAD ", th.Crust, th.Mauve, true) + theme.Paint(" ", nil, bg, false)
+	head := " " + Gutter(g, rows, i, bg, th) + " " + theme.Paint(c.Short, th.Yellow, bg, false) + theme.Paint(" ", nil, bg, false)
+	for _, l := range Labels(g, c) {
+		head += Chip(l, p.Width < wideLabels, th) + theme.Paint(" ", nil, bg, false)
 	}
 	room := p.Width - ansi.StringWidth(head)
 	subject := strings.Join(strings.Fields(engine.StripControl(c.Subject)), " ")
@@ -270,6 +244,91 @@ func commitRow(g engine.Graph, i int, cursor bool, p Params, th theme.Theme) str
 		line += theme.Paint(strings.Repeat(" ", gap)+tail+" ", th.Overlay, bg, false)
 	}
 	return pad(ansi.Truncate(line, p.Width, ""), p.Width, bg)
+}
+
+// ClassColor is the colour of a history, as VS Code's graph tells its refs
+// apart: the branch's own lane in blue, the upstream's in purple, the base's in
+// orange.
+func ClassColor(c engine.Class, th theme.Theme) color.Color {
+	switch c {
+	case engine.ClassHead:
+		return th.Blue
+	case engine.ClassRemote:
+		return th.Mauve
+	}
+	return th.Peach
+}
+
+// Gutter draws commit i's lanes from rows, the Layout of g. The node's shape tells the histories apart
+// without colour: ● the branch's and the upstream's commits, ○ the base's,
+// ◎ a merge.
+func Gutter(g engine.Graph, rows []Row, i int, bg color.Color, th theme.Theme) string {
+	if i < 0 || i >= len(rows) {
+		return ""
+	}
+	r := rows[i]
+	var sb strings.Builder
+	for j, cell := range r.Cells {
+		ch := string(cell.R)
+		bold := false
+		if j == 2*r.Node {
+			ch, bold = Glyph(g.Commits[i]), true
+		}
+		if cell.R == ' ' {
+			sb.WriteString(theme.Paint(ch, nil, bg, false))
+			continue
+		}
+		sb.WriteString(theme.Paint(ch, ClassColor(cell.Class, th), bg, bold))
+	}
+	return sb.String()
+}
+
+// Glyph is the node character of a commit.
+func Glyph(c engine.GraphCommit) string {
+	switch {
+	case c.Merge:
+		return "◎"
+	case c.Class == engine.ClassBase:
+		return "○"
+	}
+	return "●"
+}
+
+// Label is a ref shown on a tip commit.
+type Label struct {
+	Name  string
+	Class engine.Class // head: the branch, remote: its upstream, base: the base
+	Here  bool         // the checked-out branch: HEAD points at it
+}
+
+// Labels lists the refs whose tip is commit c: the checked-out branch, its
+// upstream and the base, in that order.
+func Labels(g engine.Graph, c engine.GraphCommit) []Label {
+	var out []Label
+	if c.Hash == g.Head && g.Head != "" {
+		out = append(out, Label{Name: orHead(g.Name), Class: engine.ClassHead, Here: true})
+	}
+	if c.Hash == g.UpHead && g.UpHead != "" && g.Upstream != "" {
+		out = append(out, Label{Name: g.Upstream, Class: engine.ClassRemote})
+	}
+	if c.Hash == g.BaseHead && g.BaseHead != "" && g.Base != "" {
+		out = append(out, Label{Name: g.Base, Class: engine.ClassBase})
+	}
+	return out
+}
+
+// wideLabels is the panel width from which the checked-out branch's label says
+// "HEAD →"; narrower panels keep the room for the subject.
+const wideLabels = 64
+
+// Chip paints a ref label: its history's colour as the background, so it stays
+// legible as a tag when the terminal has no colour (the brackets show it).
+func Chip(l Label, compact bool, th theme.Theme) string {
+	name := engine.StripControl(l.Name)
+	if l.Here && !compact {
+		name = "HEAD → " + name
+	}
+	return theme.Paint("["+name+"]", th.Crust, ClassColor(l.Class, th), true)
 }
 
 // Note is the sentence shown instead of commits: why there is no graph, or

@@ -109,9 +109,14 @@ with color-coded side-by-side diffs inside the terminal, for example in a herdr
 pane. Press `?` for the keys. It also does git: `s`/`u` stage and unstage a file,
 hunk or selected lines, `c` commits with an AI-written message, `P`/`U` push and
 pull, `L` reviews unpushed commits and `B` reviews the branch against the
-branch it was cut from. Under the file list a branch graph shows the branch's
-commits against that base (with ahead/behind and the upstream); `⏎` on a commit
-opens its diff, `ctrl+g` hides or shows the graph and `b` picks another base.
+branch it was cut from. Under the file list a branch graph draws the branch and
+its base in coloured lanes, the way VS Code's Source Control graph does: the
+branch's commits in blue, the base's in orange (its new commits above the
+merge-base, its history below), the upstream's in purple, with `[branch]`,
+`[origin/branch]` and `[origin/main]` labels on the tips. `⏎` on a commit
+opens its diff, `ctrl+g` hides or shows the graph, `b` picks another base and,
+in the graph, `f` fetches the base's remote so the base lane gains its new
+commits (nothing fetches in the background).
 The graph and the `B` and `L` views refresh themselves when the agent commits.
 See [docs/internals/terminal-ui.md](docs/internals/terminal-ui.md).
 Inside herdr, `px0 herdr toggle` opens it beside a coding agent, and `a` types the

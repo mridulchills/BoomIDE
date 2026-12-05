@@ -23,6 +23,7 @@ type GitFake struct {
 	Err          map[string]error // by op name
 	Message      string           // returned by SuggestMessage
 	PullMessage  string
+	FetchMessage string
 	UnpushedList Unpushed
 	Files        map[string][]CommitFile // by sha
 	Infos        map[string]CommitInfo
@@ -98,6 +99,14 @@ func (f *GitFake) Pull(ctx context.Context) (string, error) {
 		return "", err
 	}
 	return f.PullMessage, nil
+}
+
+// Fetch implements Git.
+func (f *GitFake) Fetch(ctx context.Context) (string, error) {
+	if err := f.do(ctx, Call{Op: "fetch"}); err != nil {
+		return "", err
+	}
+	return f.FetchMessage, nil
 }
 
 // Unpushed implements Git.

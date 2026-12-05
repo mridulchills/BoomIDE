@@ -30,6 +30,7 @@ const (
 	Commit      keymap.Action = "git.commit"
 	Push        keymap.Action = "git.push"
 	Pull        keymap.Action = "git.pull"
+	Fetch       keymap.Action = "git.fetch"
 	Unpushed    keymap.Action = "git.unpushed"
 	Branch      keymap.Action = "git.branch"
 	Back        keymap.Action = "git.back"
@@ -83,6 +84,7 @@ func Install(cfg *app.Config, g engine.Git) {
 		{Keys: []string{"c", "cmd+enter"}, Action: Commit, Context: keymap.Global, Help: "commit staged changes"},
 		{Keys: []string{"P"}, Action: Push, Context: keymap.Global, Help: "push the branch"},
 		{Keys: []string{"U"}, Action: Pull, Context: keymap.Global, Help: "pull (fast-forward only)"},
+		{Keys: []string{"f"}, Action: Fetch, Context: keymap.Graph, Help: "fetch the base's remote, so the base lane shows its new commits"},
 		{Keys: []string{"b"}, Action: ChooseBase, Context: keymap.Global, Help: "choose the base branch the graph and B compare with"},
 		{Keys: []string{"B"}, Action: Branch, Context: keymap.Global, Help: "review this branch against its base branch"},
 	} {
@@ -97,6 +99,7 @@ func Install(cfg *app.Config, g engine.Git) {
 		Commit:      f.openCommit,
 		Push:        f.push,
 		Pull:        f.pull,
+		Fetch:       f.fetch,
 		Unpushed:    f.openUnpushed,
 		Branch:      f.openBranch,
 		Back:        f.back,

@@ -54,6 +54,7 @@ func TestPostEndpoints(t *testing.T) {
 		rec.post(mux, p, 200, `{"ok":true}`)
 	}
 	rec.post(mux, "/api/git/pull", 200, `{"ok":true,"message":"pulled the latest changes"}`)
+	rec.post(mux, "/api/tui/fetch", 200, `{"ok":true,"message":"fetched origin"}`)
 	c := serve(t, mux)
 	ctx := context.Background()
 
@@ -76,6 +77,9 @@ func TestPostEndpoints(t *testing.T) {
 	if err != nil || msg != "pulled the latest changes" {
 		t.Fatalf("pull = %q, %v", msg, err)
 	}
+	if msg, err := c.Fetch(ctx); err != nil || msg != "fetched origin" {
+		t.Fatalf("fetch = %q, %v", msg, err)
+	}
 	want := []string{
 		`/api/git/stage {"path":"a.go"}`,
 		`/api/git/unstage {"path":"b.go"}`,
@@ -83,6 +87,7 @@ func TestPostEndpoints(t *testing.T) {
 		`/api/tui/commit {"message":"feat: x\n\nbody"}`,
 		`/api/git/push {}`,
 		`/api/git/pull {}`,
+		`/api/tui/fetch {}`,
 	}
 	got := rec.all()
 	if len(got) != len(want) {
@@ -398,6 +403,10 @@ func TestGitFake(t *testing.T) {
 	if m, err := f.Pull(ctx); m != "p" || err != nil {
 		t.Errorf("pull = %q, %v", m, err)
 	}
+	f.FetchMessage = "fetched origin"
+	if m, err := f.Fetch(ctx); m != "fetched origin" || err != nil {
+		t.Errorf("fetch = %q, %v", m, err)
+	}
 	if u, _ := f.Unpushed(ctx); u.Upstream != "u" {
 		t.Errorf("unpushed = %+v", u)
 	}
@@ -422,12 +431,12 @@ func TestGitFake(t *testing.T) {
 	if _, err := f.BranchDiff(ctx, Branch{}, "zz"); err == nil {
 		t.Error("missing branch diff succeeded")
 	}
-	if n := len(f.Calls()); n != 15 {
+	if n := len(f.Calls()); n != 16 {
 		t.Errorf("calls = %d", n)
 	}
 
 	// Every op surfaces its configured error, and Block waits for release.
-	for _, op := range []string{"suggest", "pull", "unpushed", "commitfiles", "commitinfo", "commitdiff", "branch", "branchdiff"} {
+	for _, op := range []string{"suggest", "pull", "fetch", "unpushed", "commitfiles", "commitinfo", "commitdiff", "branch", "branchdiff"} {
 		f.Err[op] = errors.New(op)
 	}
 	if _, err := f.SuggestMessage(ctx); err == nil {
@@ -435,6 +444,9 @@ func TestGitFake(t *testing.T) {
 	}
 	if _, err := f.Pull(ctx); err == nil {
 		t.Error("pull")
+	}
+	if _, err := f.Fetch(ctx); err == nil {
+		t.Error("fetch")
 	}
 	if _, err := f.Unpushed(ctx); err == nil {
 		t.Error("unpushed")

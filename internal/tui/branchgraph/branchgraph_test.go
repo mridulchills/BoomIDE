@@ -11,13 +11,17 @@ import (
 )
 
 func sample() engine.Graph {
+	h, b := engine.ClassHead, engine.ClassBase
 	return engine.Graph{
-		Available: true, Name: "feat/x", Base: "origin/dev", MergeBase: "9f8e7d6c5b4a", Ahead: 3, Behind: 2,
-		Upstream: "origin/feat/x", UpAhead: 1,
+		Available: true, Name: "feat/x", Head: "aaa1", Base: "origin/dev", BaseHead: "ddd4", MergeBase: "mmm5",
+		Ahead: 3, Behind: 1, Upstream: "origin/feat/x", UpHead: "bbb2", UpAhead: 1,
 		Commits: []engine.GraphCommit{
-			{Hash: "aaa1", Short: "aaa1", Subject: "fix the thing", Author: "Bob", Date: "2 hours ago", Unpushed: true},
-			{Hash: "bbb2", Short: "bbb2", Subject: "merge dev", Author: "Amy", Date: "3 days ago", Merge: true},
-			{Hash: "ccc3", Short: "ccc3", Subject: "start", Author: "Bob", Date: "2 weeks ago"},
+			{Hash: "ddd4", Short: "ddd4", Subject: "dev moves on", Author: "Dee", Date: "1 hour ago", Class: b, Incoming: true, Parents: []string{"mmm5"}},
+			{Hash: "aaa1", Short: "aaa1", Subject: "fix the thing", Author: "Bob", Date: "2 hours ago", Unpushed: true, Class: h, Parents: []string{"bbb2"}},
+			{Hash: "bbb2", Short: "bbb2", Subject: "merge dev", Author: "Amy", Date: "3 days ago", Merge: true, Class: h, Parents: []string{"ccc3", "mmm5"}},
+			{Hash: "ccc3", Short: "ccc3", Subject: "start", Author: "Bob", Date: "2 weeks ago", Class: h, Parents: []string{"mmm5"}},
+			{Hash: "mmm5", Short: "mmm5", Subject: "the merge-base", Author: "Cy", Date: "3 weeks ago", Class: b, Parents: []string{"nnn6"}},
+			{Hash: "nnn6", Short: "nnn6", Subject: "older dev history", Author: "Cy", Date: "4 weeks ago", Class: b},
 		},
 	}
 }
@@ -38,7 +42,7 @@ func TestLinesOrderAndKinds(t *testing.T) {
 		return out
 	}
 	got := kinds(sample())
-	want := []Kind{KindBranch, KindUpstream, KindCommit, KindCommit, KindCommit, KindBase, KindIncoming}
+	want := []Kind{KindBranch, KindUpstream, KindCommit, KindCommit, KindCommit, KindCommit, KindCommit, KindCommit}
 	if len(got) != len(want) {
 		t.Fatalf("kinds = %v, want %v", got, want)
 	}
@@ -48,8 +52,8 @@ func TestLinesOrderAndKinds(t *testing.T) {
 		}
 	}
 	g := sample()
-	g.Upstream, g.Behind, g.More = "", 0, 4
-	if got := kinds(g); got[1] != KindCommit || got[len(got)-2] != KindMore || got[len(got)-1] != KindBase {
+	g.Upstream, g.More = "", 4
+	if got := kinds(g); got[1] != KindCommit || got[len(got)-1] != KindMore {
 		t.Errorf("no upstream, no incoming, more: %v", got)
 	}
 	g.Commits = nil
@@ -66,13 +70,13 @@ func TestMoveIndexAndLocate(t *testing.T) {
 	if Move(g, -1, 1) != 0 || Move(g, -1, -1) != 0 {
 		t.Error("from no cursor a step lands on the first commit")
 	}
-	if Move(g, 0, -5) != 0 || Move(g, 1, 9) != 2 || Move(g, 0, 1) != 1 {
+	if Move(g, 0, -5) != 0 || Move(g, 1, 9) != 5 || Move(g, 0, 1) != 1 {
 		t.Error("moves clamp to the list")
 	}
 	if Move(engine.Graph{}, 0, 1) != -1 {
 		t.Error("an empty graph has no cursor")
 	}
-	if IndexOf(g, "bbb2") != 1 || IndexOf(g, "zzz") != -1 || IndexOf(g, "") != -1 {
+	if IndexOf(g, "bbb2") != 2 || IndexOf(g, "zzz") != -1 || IndexOf(g, "") != -1 {
 		t.Error("IndexOf")
 	}
 	lines := Lines(g)
@@ -94,12 +98,14 @@ func TestMoveIndexAndLocate(t *testing.T) {
 }
 
 func TestEnsureVisible(t *testing.T) {
-	lines := Lines(sample()) // 7 rows
+	lines := Lines(sample()) // 8 rows
 	if got := EnsureVisible(lines, 0, 1, 3); got != 1 {
 		t.Errorf("scrolls down by the smallest amount to show the commit: %d", got)
 	}
-	if got := EnsureVisible(lines, 0, 2, 3); got != 4 {
-		t.Errorf("the last commit brings the merge-base rows into view: %d", got)
+	more := sample()
+	more.More = 2
+	if got := EnsureVisible(Lines(more), 0, 5, 3); got != 6 {
+		t.Errorf("the last commit brings the \"more\" row into view: %d", got)
 	}
 	if got := EnsureVisible(lines, 4, 0, 3); got != 0 {
 		t.Errorf("the first commit brings the summary into view: %d", got)
@@ -107,7 +113,7 @@ func TestEnsureVisible(t *testing.T) {
 	if got := EnsureVisible(lines, 3, 1, 4); got != 3 {
 		t.Errorf("a visible commit does not move the view: %d", got)
 	}
-	if got := EnsureVisible(lines, 9, -1, 4); got != 3 {
+	if got := EnsureVisible(lines, 9, -1, 4); got != 4 {
 		t.Errorf("scroll is clamped: %d", got)
 	}
 
@@ -116,12 +122,12 @@ func TestEnsureVisible(t *testing.T) {
 	for i := 0; i < 10; i++ {
 		long.Commits = append(long.Commits, engine.GraphCommit{Hash: string(rune('a' + i))})
 	}
-	ll := Lines(long) // branch, upstream, 10 commits, merge-base
+	ll := Lines(long) // branch, upstream, 10 commits
 	if got := EnsureVisible(ll, 0, 3, 5); got != 1 {
 		t.Errorf("one step past the bottom scrolls one row, not a page: %d", got)
 	}
 	if got := EnsureVisible(ll, 1, 9, 5); got != len(ll)-5 {
-		t.Errorf("the last commit brings the merge-base into view: %d", got)
+		t.Errorf("the last commit is the last row: %d", got)
 	}
 }
 
@@ -141,14 +147,11 @@ func TestRenderWidthsAndContent(t *testing.T) {
 		}
 	}
 	wide := plain(Render(g, lines, Params{Width: 80, Height: 9, Cursor: 0}, th))
-	for _, want := range []string{"feat/x → origin/dev ↑3 ↓2", "upstream origin/feat/x ↑1", "HEAD", "aaa1", "fix the thing", "2h", "Bob",
-		"◎", "○", "◆ origin/dev  merge-base 9f8e7d6", "↓ 2 new commits on origin/dev"} {
+	for _, want := range []string{"feat/x → origin/dev ↑3 ↓1", "upstream origin/feat/x ↑1", "[HEAD → feat/x]", "[origin/dev]", "[origin/feat/x]",
+		"aaa1", "fix the thing", "2h", "Bob", "◎", "○", "●", "╯"} {
 		if !strings.Contains(wide, want) {
 			t.Errorf("wide panel lacks %q:\n%s", want, wide)
 		}
-	}
-	if !strings.Contains(wide, "●") {
-		t.Errorf("an unpushed commit is a filled node:\n%s", wide)
 	}
 	narrow := plain(Render(g, lines, Params{Width: 22, Height: 9, Cursor: 0}, th))
 	for _, l := range strings.Split(narrow, "\n") {
@@ -161,7 +164,7 @@ func TestRenderWidthsAndContent(t *testing.T) {
 	}
 	// Scrolled: the first rows are gone, rows past the end are blank.
 	rows := Render(g, lines, Params{Width: 40, Height: 3, Scroll: 5}, th)
-	if s := plain(rows); !strings.Contains(s, "◆") || strings.Contains(s, "feat/x") {
+	if s := plain(rows); !strings.Contains(s, "mmm5") || strings.Contains(s, "feat/x") {
 		t.Errorf("scrolled view:\n%s", s)
 	}
 }
@@ -169,9 +172,9 @@ func TestRenderWidthsAndContent(t *testing.T) {
 func TestRenderWithoutUpstreamAndUnavailable(t *testing.T) {
 	th := theme.Mocha()
 	g := sample()
-	g.Upstream, g.Behind = "", 1
+	g.Upstream = ""
 	s := plain(Render(g, Lines(g), Params{Width: 60, Height: 8}, th))
-	if strings.Contains(s, "upstream") || strings.Contains(s, "○") || !strings.Contains(s, "↓ 1 new commit on") {
+	if strings.Contains(s, "upstream") || strings.Contains(s, "[origin/feat/x]") || !strings.Contains(s, "[origin/dev]") {
 		t.Errorf("no upstream:\n%s", s)
 	}
 	g.Upstream, g.UpAhead = "origin/feat/x", 0

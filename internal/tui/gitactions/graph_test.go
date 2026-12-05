@@ -297,3 +297,41 @@ func TestPickerKeyIsListedInHelp(t *testing.T) {
 	u.key("?")
 	u.must("choose the base branch")
 }
+
+func TestFetchInTheGraphMovesTheBaseLane(t *testing.T) {
+	u := newGraphUI(t, graphOf("aaaa1111"))
+	u.key("f") // only the graph panel has the key
+	if n := len(u.calls("fetch")); n != 0 {
+		t.Fatalf("fetch ran from the file list: %d", n)
+	}
+	u.key("tab")
+	u.gf.FetchMessage = "fetched origin"
+	before := len(u.calls("graph"))
+	u.key("f")
+	u.must("Fetched: fetched origin")
+	if n := len(u.calls("fetch")); n != 1 {
+		t.Fatalf("fetch calls = %d", n)
+	}
+	// The graph is read again, and shows the commit the base gained.
+	g := graphOf("aaaa1111")
+	g.Behind = 1
+	u.gf.SetGraph(g)
+	u.eventually("↓1")
+	if len(u.calls("graph")) <= before {
+		t.Error("a fetch does not re-read the graph")
+	}
+	// A failure shows the engine's text and leaves the key usable.
+	u.gf.Err["fetch"] = errors.New("fatal: could not read from remote repository")
+	u.key("f")
+	u.must("Fetch failed: fatal: could not read from remote repository")
+	u.gf.Err["fetch"] = nil
+	u.key("f")
+	if n := len(u.calls("fetch")); n != 3 {
+		t.Errorf("fetch calls = %d", n)
+	}
+	// Nothing fetches by itself.
+	u.pump(400 * time.Millisecond)
+	if n := len(u.calls("fetch")); n != 3 {
+		t.Errorf("a background fetch ran: %d", n)
+	}
+}

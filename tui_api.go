@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"os"
 	"os/exec"
 	"slices"
 	"sort"
@@ -28,6 +29,7 @@ func (s *Server) registerTUIRoutes() {
 	s.mux.HandleFunc(s.routePath("/api/tui/branch"), s.handleTUIBranch)
 	s.mux.HandleFunc(s.routePath("/api/tui/graph"), s.handleTUIGraph)
 	s.mux.HandleFunc(s.routePath("/api/tui/bases"), s.handleTUIBases)
+	s.mux.HandleFunc(s.routePath("/api/tui/fetch"), s.handleTUIFetch)
 	s.mux.HandleFunc(s.routePath("/api/tui/commit"), s.handleTUICommit)
 	s.mux.HandleFunc(s.routePath("/api/tui/commit-message"), s.handleTUICommitMessage)
 }
@@ -172,6 +174,16 @@ type graphCommit struct {
 	Date     string `json:"date"`
 	Merge    bool   `json:"merge"`
 	Unpushed bool   `json:"unpushed"`
+	// Parents are the parent SHAs, first parent first; the terminal UI draws
+	// the lanes from them.
+	Parents []string `json:"parents"`
+	// Class says whose history the commit belongs to: "head" (the branch's own
+	// commits, not on the base), "base" (reachable from the base, including the
+	// commits the branch lacks and the history under the merge-base) or
+	// "remote" (only the upstream has it).
+	Class string `json:"class"`
+	// Incoming marks a base commit the branch does not have.
+	Incoming bool `json:"incoming,omitempty"`
 }
 
 // graphSpec says what a branch graph compares: the checked-out HEAD against
@@ -200,7 +212,7 @@ func (s *Server) handleTUIGraph(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	root := s.ix.Root()
-	limit := 100
+	limit := 50
 	if n, err := strconv.Atoi(r.URL.Query().Get("limit")); err == nil && n > 0 && n <= 200 {
 		limit = n
 	}
@@ -262,30 +274,71 @@ func gitBranchGraph(root string, spec graphSpec) map[string]any {
 		return graphUnavailable(spec.name, "cannot find a common ancestor with "+spec.base)
 	}
 	ahead, behind := gitAheadBehindRef(root, baseHead)
-	commits := gitGraphCommits(root, mergeBase+"..HEAD", spec.limit)
+	upHead := ""
+	if spec.upstreamRev != "" {
+		upHead = gitRevParse(root, spec.upstreamRev)
+	}
+	tips := []string{"HEAD", baseHead}
+	if upHead != "" {
+		tips = append(tips, upHead)
+	}
+	commits := gitGraphCommits(root, tips, spec.limit)
+	// The branch's own commits are those the base lacks; with a forced
+	// merge-base (a pull request) they are the ones since it.
+	ownRange := baseHead + "..HEAD"
+	if spec.forceMergeSHA != "" {
+		ownRange = spec.forceMergeSHA + "..HEAD"
+	}
+	own := gitRevSet(root, ownRange, graphSetCap)
+	incoming := gitRevSet(root, "HEAD.."+baseHead, graphSetCap)
+	var remoteOnly map[string]bool
+	if upHead != "" {
+		remoteOnly = gitRevSet(root, "HEAD.."+upHead, graphSetCap)
+	}
+	listedOwn, listedIncoming := 0, 0
+	for i := range commits {
+		c := &commits[i]
+		switch {
+		case own[c.Hash]:
+			c.Class = "head"
+			listedOwn++
+		case incoming[c.Hash]:
+			c.Class, c.Incoming = "base", true
+			listedIncoming++
+		case remoteOnly[c.Hash] && !gitIsAncestor(root, c.Hash, baseHead):
+			c.Class = "remote"
+		default:
+			c.Class = "base"
+		}
+	}
 	resp := map[string]any{
 		"available": true, "branch": spec.name, "head": head,
 		"base": spec.base, "baseHead": baseHead, "mergeBase": mergeBase,
 		"ahead": ahead, "behind": behind, "commits": commits,
-		"more": max(ahead-len(commits), 0),
+		"more": max(ahead+behind-listedOwn-listedIncoming, 0),
 	}
-	if spec.upstreamRev != "" {
-		if up := gitRevParse(root, spec.upstreamRev); up != "" {
-			resp["upstream"] = spec.upstream
-			resp["upstreamAhead"], resp["upstreamBehind"] = gitAheadBehindRef(root, up)
-			pushed := gitRevSet(root, up+"..HEAD", spec.limit)
-			for i := range commits {
-				commits[i].Unpushed = pushed[commits[i].Hash]
-			}
+	if upHead != "" {
+		resp["upstream"] = spec.upstream
+		resp["upstreamHead"] = upHead
+		resp["upstreamAhead"], resp["upstreamBehind"] = gitAheadBehindRef(root, upHead)
+		pushed := gitRevSet(root, upHead+"..HEAD", graphSetCap)
+		for i := range commits {
+			commits[i].Unpushed = pushed[commits[i].Hash]
 		}
 	}
 	return resp
 }
 
-// gitGraphCommits lists the commits in rng, newest first, at most limit.
-func gitGraphCommits(root, rng string, limit int) []graphCommit {
-	out, err := gitCmd(root, "log", fmt.Sprintf("-n%d", limit),
-		"--format=%H%x1f%h%x1f%s%x1f%an%x1f%cr%x1f%P", rng).Output()
+// graphSetCap bounds the commit sets the graph classifies its commits with.
+const graphSetCap = 5000
+
+// gitGraphCommits lists the commits reachable from tips in topological order,
+// newest first, at most limit: no commit comes before one of its children, so
+// the lanes can be drawn row by row.
+func gitGraphCommits(root string, tips []string, limit int) []graphCommit {
+	args := append([]string{"log", "--topo-order", fmt.Sprintf("-n%d", limit),
+		"--format=%H%x1f%h%x1f%s%x1f%an%x1f%cr%x1f%P"}, tips...)
+	out, err := gitCmd(root, args...).Output()
 	commits := []graphCommit{}
 	if err != nil {
 		return commits
@@ -295,8 +348,9 @@ func gitGraphCommits(root, rng string, limit int) []graphCommit {
 		if len(f) < 6 {
 			continue
 		}
+		parents := strings.Fields(f[5])
 		commits = append(commits, graphCommit{Hash: f[0], Short: f[1], Subject: f[2], Author: f[3], Date: f[4],
-			Merge: len(strings.Fields(f[5])) > 1})
+			Merge: len(parents) > 1, Parents: parents})
 	}
 	return commits
 }
@@ -647,4 +701,65 @@ func (s *Server) handleTUIBases(w http.ResponseWriter, r *http.Request) {
 	}
 	current := tuiBaseRef(root)
 	writeJSON(w, map[string]any{"branch": cur, "current": current, "chosen": chosen != "" && chosen == current, "bases": opts})
+}
+
+// handleTUIFetch fetches the remote the graph's base lives on, so the base
+// lane moves when its remote did. It is the only thing that moves a remote ref
+// without a push or pull, and it runs only when the reviewer asks. A base that
+// is a local branch has no remote, and a pull request's base is fetched by the
+// pull request session, so both are refused.
+func (s *Server) handleTUIFetch(w http.ResponseWriter, r *http.Request) {
+	if !localPost(w, r) {
+		return
+	}
+	if s.pr != nil {
+		fail(w, http.StatusConflict, "a pull request's base is updated by pulling (U)")
+		return
+	}
+	root := s.ix.Root()
+	if !gitAvailable(root) {
+		fail(w, http.StatusBadRequest, "not a git repository")
+		return
+	}
+	base := tuiBaseRef(root)
+	remote := gitRemoteOfRef(root, base)
+	if remote == "" {
+		if base == "" {
+			fail(w, http.StatusConflict, "no base branch to fetch")
+		} else {
+			fail(w, http.StatusConflict, base+" is a local branch: there is no remote to fetch")
+		}
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Minute)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "git", gitCmd(root, "fetch", "--no-tags", "--prune", remote).Args[1:]...)
+	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		fail(w, http.StatusBadGateway, "git fetch "+remote+": "+strings.TrimSpace(string(out)))
+		return
+	}
+	if s.gitWatcher != nil {
+		s.gitWatcher.Trigger()
+	}
+	writeJSON(w, map[string]any{"ok": true, "message": "fetched " + remote})
+}
+
+// gitRemoteOfRef returns the configured remote ref (e.g. "origin/main") lives
+// on, or "" when ref is not a remote-tracking branch.
+func gitRemoteOfRef(root, ref string) string {
+	name, _, ok := strings.Cut(strings.TrimPrefix(ref, "refs/remotes/"), "/")
+	if !ok || name == "" {
+		return ""
+	}
+	out, err := gitCmd(root, "remote").Output()
+	if err != nil {
+		return ""
+	}
+	for _, r := range strings.Fields(string(out)) {
+		if r == name {
+			return name
+		}
+	}
+	return ""
 }

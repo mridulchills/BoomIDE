@@ -33,7 +33,8 @@ over BoomIDE's existing JSON API:
 | Push (never forced) and pull (fast-forward only) | `/api/git/push`, `/api/git/pull` |
 | Commits ahead of the tracking branch, a commit's files, its details, one file's diff in it | `/api/unpushed`, `/api/commitfiles`, `/api/commitdetail`, `/api/diff?ref=<sha>` |
 | The current branch against its base branch | `/api/tui/branch` (new, read-only), then `/api/diff?base=<merge-base>&ref=<head>` per file |
-| The branch graph: commits since the merge-base, base, ahead/behind against base and upstream | `/api/tui/graph` (new, read-only) |
+| The branch graph: the branch's commits, the base's (new ones and the history under the merge-base) and the upstream's in one topological list, with parents and a history class, plus ahead/behind against base and upstream | `/api/tui/graph` (new, read-only) |
+| Fetch the remote the graph's base lives on | `/api/tui/fetch` (new, `POST`) |
 | The branches that can be the base, and choosing one | `/api/tui/bases` (new; `GET` lists, `POST {"base": ref}` chooses, `""` resets) |
 
 Every state-changing call is a JSON `POST` carrying the engine's own address in
@@ -42,7 +43,8 @@ The git `/api/tui/*` endpoints are the only engine additions for git. The
 per-side diff, branch, graph and bases endpoints live in `tui_api.go`, because
 no existing endpoint gave a per-side index diff, a merge-base comparison or a
 base branch choice; all are read-only except the bases `POST`, which changes
-only the session's in-memory base choice. The commit two live in
+only the session's in-memory base choice, and the fetch `POST`, which updates
+remote-tracking refs and nothing else (not the branch, not the working tree). The commit two live in
 `tui_commit.go` and reuse the browser's commit and prompt code, but they never
 stage: the browser's `/api/git/commit` and `/api/git/commit-message` run
 `git add -A` when the index is empty, and the TUI's file list can lag the
@@ -86,7 +88,7 @@ Each package has a small surface and tests plus a benchmark (`make verify`).
 | `internal/tui/keymap` | Central data-driven key table: contexts, actions, bindings, canonical key names (`cmd` is `super`), and help generation. |
 | `internal/tui/selection` | The `Selection` value (path, side, line range, text) and the `Sink` interface (`Send(selection, comment)`) with a no-op default. |
 | `internal/tui/diffview` | Draws a `diffmodel.Model` into exactly-sized rows for the viewport only, maps screen positions to rows/sides, and extracts a `Selection`. |
-| `internal/tui/branchgraph` | Pure, like `filelist`: turns an `engine.Graph` into the branch graph panel's rows (summary, upstream, commit nodes, merge-base, incoming count), moves the commit cursor, scrolls, and hit-tests clicks. |
+| `internal/tui/branchgraph` | Pure, like `filelist`: turns an `engine.Graph` into the branch graph panel's rows (summary, upstream, commits), lays out the lanes (`lanes.go`), colours them, moves the commit cursor, scrolls, and hit-tests clicks. |
 | `internal/tui/filelist` | The same for the file panel: grouping, cursor movement, scrolling, hit testing. |
 | `internal/tui/hunkpatch` | Pure: builds the patch text for a whole hunk or for only the selected changed lines, for staging or unstaging. |
 | `internal/tui/textedit` | A small multi-line text buffer with a cursor, used for the commit message. |
@@ -203,18 +205,53 @@ Each package has a small surface and tests plus a benchmark (`make verify`).
 ### Branch graph and live refresh
 
 The file list pane is split: changed files on top, the **branch graph** below
-(`internal/tui/branchgraph`, drawn by `app/graph.go`). It shows what VS Code's
-Source Control graph shows for one branch:
+(`internal/tui/branchgraph`, drawn by `app/graph.go`). It draws what VS Code's
+Source Control Graph draws for one branch: one list of commits, newest first,
+in coloured lanes.
 
 ```
  ⎇ Branch graph
- feat/x → origin/dev ↑3 ↓2        branch, base, commits ahead and behind the base
-   upstream origin/feat/x ↑1       the upstream, when one exists (✓ when level)
- ● a1b2c3d HEAD  fix the thing  2h  bob     ● not on the upstream yet
- ○ 9d8c7b6 add the thing        3h  bob     ○ pushed, ◎ a merge commit
- ◆ origin/dev  merge-base 4e5f6a7           where the branch meets the base
-   ↓ 2 new commits on origin/dev            incoming base commits, as a count
+ feat/x → origin/main ↑2 ↓2        branch, base, commits ahead and behind the base
+   upstream origin/feat/x ↑1        the upstream, when one exists (✓ when level)
+   ○ f6e5d4c [origin/main] land B  1h  amy     ○ a commit of the base
+   ○ 0a1b2c3 land A                3h  amy
+ ● │ a1b2c3d [HEAD → feat/x] fix   2h  bob     ● a commit of the branch
+ ● │ 9d8c7b6 [origin/feat/x] add   3h  bob     ◎ a merge commit
+ ○─╯ 4e5f6a7 the merge-base        1d  amy     the lanes meet here
+ ○   7c8d9e0 older history         2d  amy     the base's history goes on
 ```
+
+- **Lanes and colours.** Three histories, as VS Code's `scmGraph` colours them:
+  the branch's own commits (those the base lacks) and their lane in blue, the
+  base's commits (the ones the branch lacks, and everything under the
+  merge-base) in orange, commits only the upstream has in purple. A lane takes
+  the colour of the last commit drawn in it, so the branch's lane is blue down
+  to the merge-base, where it runs into the base's orange lane (`╯`); a lane a
+  merge opens for its second parent takes that parent's colour. The branch
+  keeps the leftmost lane; the base and the upstream take lanes to its right
+  when their tips are not on the branch, so a base that gained commits shows as
+  its own lane splitting off at the merge-base. When the base gains a commit
+  the next read draws it at the top of the base's lane. The shapes tell the
+  histories apart without colour: `●` the branch's and the upstream's commits,
+  `○` the base's, `◎` a merge. Colours go through the theme and the terminal's
+  colour profile (`NO_COLOR` strips them), and the lane characters are plain
+  box-drawing characters, so the graph reads the same in one colour.
+  `Layout` draws one row per commit: a commit sits in the leftmost lane that
+  expects it, its first parent continues the lane, further parents (a merge)
+  open or join other lanes, and lanes that expected the same commit join with
+  `╯`. At most 6 lanes are drawn.
+- **Labels.** The tip of the checked-out branch, of its upstream and of the base
+  carry `[name]` labels in their history's colour (`[HEAD → name]` when the
+  panel is 64 columns or wider). Refs that point at one commit share its row.
+- **What is listed.** `/api/tui/graph` returns `git log --topo-order` of `HEAD`,
+  the base and the upstream, at most 50 commits (`limit`, at most 200): no
+  commit comes before one of its children, so the lanes draw row by row. Each
+  commit has its parents and a class (`head`, `base`, `remote`); `incoming`
+  marks base commits the branch lacks. The classes come from `base..HEAD`,
+  `HEAD..base` and `HEAD..upstream` (capped at 5000 commits each). In a pull
+  request review the own commits are those since the pull request's
+  merge-base. The rest, the branch's and the base's commits beyond the 50, are
+  counted ("… N more"); the base's older history is just cut.
 
 - **The base** is not assumed to be `main`. On the default branch itself the
   default branch is the base. Otherwise the engine takes the branch the
@@ -245,17 +282,23 @@ Source Control graph shows for one branch:
   wrong pick (above); it lists the same candidates, best first.
   In a pull request review the graph is the pull request's head against its
   base branch, the "upstream" is the head GitHub holds, so commits you added on
-  top show as not pushed, and the base cannot be changed.
-- **No upstream** is fine: the upstream line and the pushed/unpushed marks are
-  left out. A branch with nothing ahead says so; no base branch, no
+  top show as not pushed, and the base lane is the pull request's base, which
+  cannot be changed.
+- **No upstream** is fine: the upstream line and its label are left out. A branch with nothing ahead says so; no base branch, no
   commits, or a directory outside git shows the reason in the panel.
 - **Selecting.** `tab` moves focus files → graph → diff. In the graph `j`/`k`,
   `g`/`G`, `pgup`/`pgdn` move; `⏎` (or a click on a commit) opens the commit's
   files with its diff, the same view `L` gives, and `esc` returns to your
   changes. In a pull request review the commit is read from the pull request's
   checkout, not the local repository (`engine.CommitSource` follows the
-  `Switch`, while the git actions always act on the local one). A long commit
-  list is cut at 100 commits; the rest is counted ("… N more").
+  `Switch`, while the git actions always act on the local one). `f` fetches
+  the remote the base lives on (`engine.Git.Fetch`, `POST /api/tui/fetch`:
+  `git fetch --no-tags --prune <remote>` with a 2-minute limit), like VS Code's
+  fetch button, and the graph re-reads, so `origin/main` moves and the base
+  lane gains its new commits. It runs only when asked: nothing fetches in the
+  background, and the 2-second refresh only reads local refs. A base that is a
+  local branch has no remote to fetch and a pull request's base moves with `U`;
+  both say so. One push, pull or fetch runs at a time.
 - **Size.** `ctrl+g` hides or shows the panel. The panel is half of the pane by
   default, at least 6 rows (title included) with at least 4 rows left for the
   files; in a window too short for both it is left out. Drag its title row to
