@@ -354,7 +354,7 @@ type baseRank struct {
 
 // baseCandidates is what the base of the current branch is chosen from.
 type baseCandidates struct {
-	created    string          // the branch its reflog says it was created from, "" when unknown or gone
+	created    map[string]bool // the branch it was created from, with its remote twins when it is local
 	own        map[string]bool // the commits made on it, from its reflog
 	remoteHead string          // origin/HEAD's target, "" when unset
 	refs       []string        // every candidate
@@ -370,11 +370,11 @@ func baseGit(ctx context.Context, root string, args ...string) (string, error) {
 }
 
 // gitBaseCandidates lists the branches branch cur can be based on: the one
-// its reflog's creation record names, origin/HEAD's target, and the local and
-// remote branches named in baseNames, whichever exist. cur and its remote
-// twins are left out.
+// it was created from (and that branch's remote twins), origin/HEAD's target,
+// and the local and remote branches named in baseNames, whichever exist. cur
+// and its remote twins are left out.
 func gitBaseCandidates(ctx context.Context, root, cur string) baseCandidates {
-	c := baseCandidates{own: map[string]bool{}}
+	c := baseCandidates{own: map[string]bool{}, created: map[string]bool{}}
 	created := ""
 	if cur != "" && cur != "HEAD" {
 		if out, err := baseGit(ctx, root, "reflog", "show", "--format=%H %gs", "refs/heads/"+cur, "--"); err == nil && out != "" {
@@ -384,8 +384,11 @@ func gitBaseCandidates(ctx context.Context, root, cur string) baseCandidates {
 					c.own[sha] = true
 				}
 			}
-			_, msg, _ := strings.Cut(lines[len(lines)-1], " ")
+			at, msg, _ := strings.Cut(lines[len(lines)-1], " ")
 			if from, ok := strings.CutPrefix(msg, "branch: Created from "); ok {
+				if from == "HEAD" {
+					from = gitCheckoutSource(ctx, root, cur, at)
+				}
 				created = strings.TrimPrefix(strings.TrimPrefix(from, "refs/heads/"), "refs/remotes/")
 			}
 		}
@@ -393,7 +396,7 @@ func gitBaseCandidates(ctx context.Context, root, cur string) baseCandidates {
 	if out, err := baseGit(ctx, root, "symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"); err == nil {
 		c.remoteHead = out
 	}
-	args := []string{"for-each-ref", "--format=%(objectname) %(refname)"}
+	args := []string{"for-each-ref", "--sort=refname", "--format=%(objectname) %(refname)"}
 	named := map[string]bool{}
 	for _, n := range baseNames {
 		named[n] = true
@@ -404,43 +407,71 @@ func gitBaseCandidates(ctx context.Context, root, cur string) baseCandidates {
 			args = append(args, "refs/heads/"+r, "refs/remotes/"+r)
 		}
 	}
+	if created != "" {
+		args = append(args, "refs/remotes/*/"+created)
+	}
 	out, err := baseGit(ctx, root, args...)
 	if err != nil {
 		return c
 	}
 	seen := map[string]bool{}
+	createdLocal := false // local branches sort before remote ones
 	var tips strings.Builder
 	for _, line := range strings.Split(out, "\n") {
 		sha, full, ok := strings.Cut(line, " ")
 		if !ok {
 			continue
 		}
-		short, name := "", ""
+		short, name, remote := "", "", false
 		if s, ok := strings.CutPrefix(full, "refs/heads/"); ok {
 			short, name = s, s
 		} else if s, ok := strings.CutPrefix(full, "refs/remotes/"); ok {
 			_, name, _ = strings.Cut(s, "/")
-			short = s
+			short, remote = s, true
 		}
-		if short == "" || seen[short] || !named[name] && short != created && short != c.remoteHead {
+		fromCreated := created != "" && (short == created || remote && createdLocal && name == created)
+		if short == "" || seen[short] || !named[name] && short != c.remoteHead && !fromCreated {
 			continue
 		}
 		if cur != "HEAD" && (short == cur || strings.HasSuffix(short, "/"+cur)) {
 			continue
 		}
 		seen[short] = true
+		if fromCreated {
+			c.created[short] = true
+			createdLocal = createdLocal || !remote
+		}
 		tips.WriteString(sha + " " + short + "\n")
 		c.refs = append(c.refs, short)
-	}
-	if seen[created] {
-		c.created = created
 	}
 	c.tips = tips.String()
 	return c
 }
 
+// gitCheckoutSource names what HEAD's reflog says HEAD moved from when it
+// moved to branch at commit sha ("checkout: moving from <X> to <branch>"),
+// the earliest such move, which is the one that created the branch. "" when
+// HEAD's reflog has none.
+func gitCheckoutSource(ctx context.Context, root, branch, sha string) string {
+	out, err := baseGit(ctx, root, "reflog", "show", "--format=%H %gs", "--fixed-strings", "--grep-reflog= to "+branch, "HEAD", "--")
+	if err != nil {
+		return ""
+	}
+	from := ""
+	for _, l := range strings.Split(out, "\n") {
+		h, msg, _ := strings.Cut(l, " ")
+		if x, ok := strings.CutPrefix(msg, "checkout: moving from "); ok && h == sha {
+			if src, ok := strings.CutSuffix(x, " to "+branch); ok {
+				from = src
+			}
+		}
+	}
+	return from
+}
+
 // rankBases measures every candidate against HEAD and orders them best first:
-// the branch's creation point; then the candidates that can be a base before
+// the branch's creation point, or of it and its remote twins the one with the
+// fewest commits ahead; then the candidates that can be a base before
 // those that contain HEAD or meet it on one of the branch's own commits (a
 // branch cut from this one, or one it was merged into); then the fewest
 // commits ahead, ties going to origin/HEAD, then to baseNames order, remote
@@ -478,8 +509,12 @@ func rankBases(ctx context.Context, root string, c baseCandidates) []baseOption 
 	}
 	sort.SliceStable(rs, func(i, j int) bool {
 		x, y := rs[i], rs[j]
-		if xc, yc := x.Ref == c.created, y.Ref == c.created; xc != yc {
+		xc, yc := c.created[x.Ref], c.created[y.Ref]
+		if xc != yc {
 			return xc
+		}
+		if xc && x.Ahead != y.Ahead {
+			return x.Ahead < y.Ahead
 		}
 		if x.base != y.base {
 			return x.base

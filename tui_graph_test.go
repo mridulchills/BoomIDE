@@ -256,10 +256,10 @@ func TestTUIGraphBaseOfStackedBranches(t *testing.T) {
 		t.Errorf("B must use the same base: %+v", b)
 	}
 
-	// An integration branch: staging was cut from one of dev's own commits and
-	// has moved on. It is dev's child, not its base.
-	e.git("checkout", "-q", "main")
-	e.git("checkout", "-q", "-b", "dev")
+	// An integration branch cut from a commit, so its base is ranked: staging
+	// was cut from one of dev's own commits and has moved on. It is dev's
+	// child, not its base.
+	e.git("checkout", "-q", "-b", "dev", strings.TrimSpace(e.git("rev-parse", "main")))
 	e.commitOn("d1.txt", "dev one")
 	e.git("checkout", "-q", "-b", "staging")
 	e.commitOn("s1.txt", "staging one")
@@ -271,6 +271,51 @@ func TestTUIGraphBaseOfStackedBranches(t *testing.T) {
 	e.git("checkout", "-q", "staging")
 	if g, _ = c.Graph(cx); g.Base != "dev" || g.Ahead != 1 || g.Behind != 1 {
 		t.Errorf("staging graph = %+v", g)
+	}
+}
+
+func TestTUIGraphBaseOfABranchCutWithoutAStartPoint(t *testing.T) {
+	e := newGitEnv(t)
+	e.commitOn("a.txt", "init")
+	e.git("checkout", "-q", "-b", "dev")
+	e.commitOn("d.txt", "dev one")
+	e.git("checkout", "-q", "-b", "feat-a")
+	for i := 1; i <= 3; i++ {
+		e.commitOn(fmt.Sprintf("a%d.txt", i), fmt.Sprintf("feat-a %d", i))
+	}
+	// feat-b is stacked on feat-a; its reflog only says "Created from HEAD".
+	e.git("checkout", "-q", "-b", "feat-b")
+	e.commitOn("b1.txt", "feat-b 1")
+	e.commitOn("b2.txt", "feat-b 2")
+	c := e.client()
+	cx := ctx(t)
+	g, err := c.Graph(cx)
+	if err != nil || g.Base != "feat-a" || g.Ahead != 2 || len(g.Commits) != 2 || g.Commits[1].Subject != "feat-b 1" {
+		t.Fatalf("feat-b graph = %+v, %v", g, err)
+	}
+	if b, _ := c.Branch(cx); b.Base != "feat-a" || len(b.Files) != 2 {
+		t.Errorf("B must use the same base: %+v", b)
+	}
+	e.git("checkout", "-q", "feat-a")
+	if g, _ = c.Graph(cx); g.Base != "dev" || g.Ahead != 3 {
+		t.Errorf("feat-a graph = %+v", g)
+	}
+}
+
+func TestTUIGraphBaseFromAStaleLocalBranch(t *testing.T) {
+	e, _ := remoteEnv(t)
+	// origin/main is one commit ahead of the local main.
+	e.commitOn("m.txt", "main moves")
+	e.git("push", "-q", "origin", "main")
+	e.git("reset", "-q", "--hard", "HEAD~1")
+	e.git("checkout", "-q", "-b", "feat", "main")
+	e.commitOn("f.txt", "feat work")
+	// The agent rebases onto origin/main: the stale local main must not claim
+	// main's commit as the branch's.
+	e.git("rebase", "-q", "origin/main")
+	g, err := e.client().Graph(ctx(t))
+	if err != nil || g.Base != "origin/main" || g.Ahead != 1 || len(g.Commits) != 1 || g.Commits[0].Subject != "feat work" {
+		t.Errorf("graph = %+v, %v", g, err)
 	}
 }
 
@@ -304,8 +349,8 @@ func TestTUIGraphBaseIsKeptWhileTheBranchMovesForward(t *testing.T) {
 	e.commitOn("d1.txt", "dev one")
 	e.git("checkout", "-q", "main")
 	e.commitOn("m.txt", "main one")
-	e.git("checkout", "-q", "dev")
-	e.git("checkout", "-q", "-b", "feature")
+	// Cut from a commit, so the base is ranked.
+	e.git("checkout", "-q", "-b", "feature", strings.TrimSpace(e.git("rev-parse", "dev")))
 	e.commitOn("f.txt", "feature work")
 	c := e.client()
 	cx := ctx(t)

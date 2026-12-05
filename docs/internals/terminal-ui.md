@@ -217,7 +217,13 @@ Source Control graph shows for one branch:
 - **The base** is not assumed to be `main`. On the default branch itself the
   default branch is the base. Otherwise the engine takes the branch the
   current branch was created from, as its reflog's creation record
-  (`branch: Created from <ref>`) names it, when that branch still exists.
+  (`branch: Created from <ref>`) names it, when that branch still exists. A
+  branch cut with no start point (`git checkout -b x`, `git switch -c x`) is
+  recorded as created from `HEAD`; then the engine reads the `checkout: moving
+  from <X> to x` entry HEAD's reflog wrote at that moment and takes `<X>`. When
+  that branch is a local one with a remote twin (`main` and `origin/main`), the
+  one with fewer commits ahead wins, so a stale local `main` does not claim
+  commits the branch got by rebasing onto, or merging, `origin/main`.
   Failing that it ranks a short list of candidates: `origin/HEAD`'s target and
   the local and remote branches named `main`, `master`, `dev`, `develop`,
   `staging` or `trunk` that exist. A candidate that contains HEAD (the branch
@@ -228,8 +234,13 @@ Source Control graph shows for one branch:
   candidates. Ranking runs one at a time with a 10-second limit on its git
   calls, and the last ranking is reused while the candidates have not moved and
   HEAD has only moved forward (the agent committing), so polling costs a few
-  `rev-parse`-sized calls. `B` uses the same base. `b` overrides it (above);
-  it lists the same candidates, best first.
+  `rev-parse`-sized calls. `B` uses the same base.
+  The reflog is all the engine knows, so the pick can be wrong: only commits
+  made on the branch with `git commit` count as its own, not ones that arrived
+  by pull, rebase or cherry-pick, so a branch cut from such a commit is not
+  recognised as a child; and a branch created elsewhere (another worktree, a
+  clone) or whose reflog expired falls back to the ranking. `b` overrides a
+  wrong pick (above); it lists the same candidates, best first.
   In a pull request review the graph is the pull request's head against its
   base branch, the "upstream" is the head GitHub holds, so commits you added on
   top show as not pushed, and the base cannot be changed.
