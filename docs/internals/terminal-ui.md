@@ -243,6 +243,8 @@ in coloured lanes.
 - **Labels.** The tip of the checked-out branch, of its upstream and of the base
   carry `[name]` labels in their history's colour (`[HEAD → name]` when the
   panel is 64 columns or wider). Refs that point at one commit share its row.
+  An upstream that is the base itself (`git checkout -b x origin/main`) is
+  labelled once, as the base.
 - **What is listed.** `/api/tui/graph` lists four parts, each with its own
   budget of at most 100 commits (`limit`, at most 200), so a base that moved a
   lot cannot push the branch's own commits out: the branch's commits
@@ -290,8 +292,8 @@ in coloured lanes.
   wrong pick (above); it lists the same candidates, best first.
   In a pull request review the graph is the pull request's head against its
   base branch, the "upstream" is the head GitHub holds, so commits you added on
-  top show as not pushed, and the base lane is the pull request's base, which
-  cannot be changed.
+  top sit above its label and count in its `↑`, and the base lane is the pull
+  request's base, which cannot be changed.
 - **No upstream** is fine: the upstream line and its label are left out. A branch with nothing ahead says so; no base branch, no
   commits, or a directory outside git shows the reason in the panel.
 - **Selecting.** `tab` moves focus files → graph → diff. In the graph `j`/`k`,
@@ -327,7 +329,7 @@ state without a key press:
   seconds (`Config.RefreshInterval`), but only while the panel is on screen:
   hidden with `ctrl+g` or `ctrl+b`, or left out of a short window, it is not
   read until it shows again. It reads the engine's `/api/tui/graph`
-  (a few `rev-parse`s and one bounded `git log`); a read is skipped while one is
+  (a few `rev-parse`s and one bounded `git log` per listed part); a read is skipped while one is
   in flight, and a change that arrives meanwhile makes it read once more when
   that one ends. The panel redraws only when the graph differs. The cursor
   stays on the same commit by hash; it follows the newest commit until you move

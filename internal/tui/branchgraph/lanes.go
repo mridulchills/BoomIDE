@@ -139,7 +139,7 @@ func Layout(g engine.Graph) []Row {
 		}
 		isEnding := func(j int) bool { return slices.Contains(expecting, j) }
 		for j, l := range before {
-			if l.hash != "" && !l.pending && !isEnding(j) && !(j == col) {
+			if l.hash != "" && !l.pending && !isEnding(j) && j != col {
 				put(2*j, '│', l.class)
 			}
 		}
