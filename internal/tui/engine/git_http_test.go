@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -341,16 +342,14 @@ func TestDiffReadsEachSideOfTheIndex(t *testing.T) {
 	c := serve(t, mux)
 	ctx := context.Background()
 
-	// A slice, not a map: the request order below depends on the loop order.
-	for _, tc := range []struct {
-		g    Group
-		want string
-	}{{Staged, "staged"}, {Unstaged, "unstaged"}} {
-		fd, err := c.Diff(ctx, "a.go", tc.g)
-		if err != nil || fd.Hunks[0].Rows[0].Text != tc.want {
-			t.Errorf("%s diff = %+v, %v", tc.g, fd, err)
+	for g, want := range map[Group]string{Staged: "staged", Unstaged: "unstaged"} {
+		fd, err := c.Diff(ctx, "a.go", g)
+		if err != nil || fd.Hunks[0].Rows[0].Text != want {
+			t.Errorf("%s diff = %+v, %v", g, fd, err)
 		}
 	}
+	// Map order is random, so compare the requests in sorted order.
+	slices.Sort(seen)
 	if len(seen) != 2 || seen[0] != "/api/tui/diff?path=a.go&side=staged" || seen[1] != "/api/tui/diff?path=a.go&side=unstaged" {
 		t.Errorf("requests = %q", seen)
 	}
