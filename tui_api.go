@@ -1,13 +1,17 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"os/exec"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"px0/internal/render"
 )
@@ -88,10 +92,10 @@ func gitDiffIndexSide(root, relpath string, cached bool) string {
 	return string(out)
 }
 
-// handleTUIBranch describes the current branch against the repository's
-// default branch: the merge-base, HEAD, and the files changed between them.
+// handleTUIBranch describes the current branch against its base branch
+// (tuiBaseRef): the merge-base, HEAD, and the files changed between them.
 // A file's own diff is then read with /api/diff?base=<mergeBase>&ref=<head>.
-// available is false (200) when there is no default branch to compare with.
+// available is false (200) when there is no base branch to compare with.
 func (s *Server) handleTUIBranch(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		fail(w, http.StatusMethodNotAllowed, "method not allowed")
@@ -107,7 +111,7 @@ func (s *Server) handleTUIBranch(w http.ResponseWriter, r *http.Request) {
 	resp["branch"] = gitCurrentBranch(root)
 	base := tuiBaseRef(root)
 	if base == "" {
-		resp["reason"] = "no default branch (main or master) found"
+		resp["reason"] = "no base branch found"
 		writeJSON(w, resp)
 		return
 	}
@@ -130,10 +134,11 @@ func (s *Server) handleTUIBranch(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, resp)
 }
 
-// gitDefaultBranchRef names the ref the current branch is compared with: the
-// remote default branch (origin/HEAD) when known, else origin/main,
-// origin/master, main or master, whichever exists. "" when none does. The
-// remote-tracking ref is preferred because a local main is often stale.
+// gitDefaultBranchRef names the repository's default branch, which is the
+// base of that branch itself: the remote default branch (origin/HEAD) when
+// known, else origin/main, origin/master, main or master, whichever exists. ""
+// when none does. The remote-tracking ref is preferred because a local main is
+// often stale.
 func gitDefaultBranchRef(root string) string {
 	if out, err := gitCmd(root, "symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD").Output(); err == nil {
 		if ref := strings.TrimSpace(string(out)); ref != "" && gitRevParse(root, ref) != "" {
@@ -239,7 +244,7 @@ func graphUnavailable(branch, reason string) map[string]any {
 // ref that does not resolve makes the graph unavailable with the reason.
 func gitBranchGraph(root string, spec graphSpec) map[string]any {
 	if spec.baseRev == "" {
-		return graphUnavailable(spec.name, "no default branch (main or master) found")
+		return graphUnavailable(spec.name, "no base branch found")
 	}
 	head := gitRevParse(root, "HEAD")
 	if head == "" {
@@ -323,157 +328,231 @@ type baseOption struct {
 	Behind int    `json:"behind"` // commits Ref has that HEAD does not
 }
 
+// baseNames are the branch names, local or on any remote, that can be a base
+// besides the branch's creation point and origin/HEAD. Their order breaks
+// ties.
+var baseNames = []string{"main", "master", "dev", "develop", "staging", "trunk"}
+
+// baseScanTimeout bounds the git calls of one choice of the base.
+const baseScanTimeout = 10 * time.Second
+
 var tuiBases = struct {
 	sync.Mutex
 	chosen map[string]string // root + NUL + branch -> ref
-	auto   map[string]autoBase
-}{chosen: map[string]string{}, auto: map[string]autoBase{}}
+	scan   sync.Mutex        // held while ranking, so one ranking runs at a time; guards ranked
+	ranked map[string]baseRank
+}{chosen: map[string]string{}, ranked: map[string]baseRank{}}
 
-// autoBase caches the automatic choice for one state of the refs, so polling
-// the graph does not rerun a rev-list per remote branch every time.
-type autoBase struct{ key, ref string }
-
-// preferredBases orders ties: the conventional default branches first.
-var preferredBases = []string{"main", "master", "dev", "develop"}
-
-// gitBaseOptions lists the branches HEAD could be based on, best first: the
-// fewest commits on the branch since the merge-base, ties going to origin/HEAD,
-// then the conventional names, then alphabetically. The current branch's own
-// refs (and its same-named remote twin) are left out, since they would always
-// win; an upstream with another name, such as origin/main for a branch cut from
-// it, is the likeliest base there is.
-func gitBaseOptions(root string) []baseOption {
-	refs, _ := gitRefTips(root)
-	cur := gitCurrentBranch(root)
-	remoteHead := ""
-	if out, err := gitCmd(root, "symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD").Output(); err == nil {
-		remoteHead = strings.TrimSpace(string(out))
-	}
-	var opts []baseOption
-	for _, r := range refs {
-		if cur != "HEAD" && (r == cur || strings.HasSuffix(r, "/"+cur)) {
-			continue
-		}
-		a, b := gitAheadBehindRef(root, r)
-		opts = append(opts, baseOption{Ref: r, Ahead: a, Behind: b})
-	}
-	rank := func(ref string) int {
-		if ref == remoteHead {
-			return -1
-		}
-		name := ref[strings.LastIndex(ref, "/")+1:]
-		for i, p := range preferredBases {
-			if name == p {
-				return i
-			}
-		}
-		return len(preferredBases)
-	}
-	// A branch that contains HEAD (strictly ahead of it) is a child, not a base,
-	// unless nothing else is left: a branch already merged into main keeps main.
-	var parents []baseOption
-	for _, o := range opts {
-		if o.Ahead > 0 || o.Behind == 0 {
-			parents = append(parents, o)
-		}
-	}
-	if len(parents) > 0 {
-		opts = parents
-	}
-	sort.SliceStable(opts, func(i, j int) bool {
-		a, b := opts[i], opts[j]
-		if a.Ahead != b.Ahead {
-			return a.Ahead < b.Ahead
-		}
-		if ra, rb := rank(a.Ref), rank(b.Ref); ra != rb {
-			return ra < rb
-		}
-		// Remote refs before local ones, then by name.
-		if ar, br := strings.Contains(a.Ref, "/"), strings.Contains(b.Ref, "/"); ar != br {
-			return ar
-		}
-		return a.Ref < b.Ref
-	})
-	return opts
+// baseRank is the last ranking of one branch's bases. It holds while the
+// candidates stay where they were and HEAD only moves forward, since new
+// commits on the branch do not change which base is best.
+type baseRank struct {
+	head string // HEAD when ranked
+	tips string // the candidates and their tips when ranked
+	opts []baseOption
 }
 
-// gitRefTips lists every branch ref to consider (remote ones, and local ones
-// that have no remote twin) and a key that changes when any of them moves.
-func gitRefTips(root string) (refs []string, key string) {
-	out, err := gitCmd(root, "for-each-ref", "--format=%(objectname) %(refname)", "refs/remotes", "refs/heads").Output()
-	if err != nil {
-		return nil, ""
+// baseCandidates is what the base of the current branch is chosen from.
+type baseCandidates struct {
+	created    string          // the branch its reflog says it was created from, "" when unknown or gone
+	own        map[string]bool // the commits made on it, from its reflog
+	remoteHead string          // origin/HEAD's target, "" when unset
+	refs       []string        // every candidate
+	tips       string          // changes when any candidate moves
+}
+
+// baseGit runs git for the base choice, bounded by ctx, and returns its
+// trimmed output.
+func baseGit(ctx context.Context, root string, args ...string) (string, error) {
+	c := gitCmd(root, args...)
+	out, err := exec.CommandContext(ctx, c.Path, c.Args[1:]...).Output()
+	return strings.TrimSpace(string(out)), err
+}
+
+// gitBaseCandidates lists the branches branch cur can be based on: the one
+// its reflog's creation record names, origin/HEAD's target, and the local and
+// remote branches named in baseNames, whichever exist. cur and its remote
+// twins are left out.
+func gitBaseCandidates(ctx context.Context, root, cur string) baseCandidates {
+	c := baseCandidates{own: map[string]bool{}}
+	created := ""
+	if cur != "" && cur != "HEAD" {
+		if out, err := baseGit(ctx, root, "reflog", "show", "--format=%H %gs", "refs/heads/"+cur, "--"); err == nil && out != "" {
+			lines := strings.Split(out, "\n")
+			for _, l := range lines {
+				if sha, msg, _ := strings.Cut(l, " "); strings.HasPrefix(msg, "commit") {
+					c.own[sha] = true
+				}
+			}
+			_, msg, _ := strings.Cut(lines[len(lines)-1], " ")
+			if from, ok := strings.CutPrefix(msg, "branch: Created from "); ok {
+				created = strings.TrimPrefix(strings.TrimPrefix(from, "refs/heads/"), "refs/remotes/")
+			}
+		}
 	}
-	type tip struct{ sha, short string }
-	var remote, local []tip
-	var sb strings.Builder
-	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
-		sha, name, ok := strings.Cut(line, " ")
+	if out, err := baseGit(ctx, root, "symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"); err == nil {
+		c.remoteHead = out
+	}
+	args := []string{"for-each-ref", "--format=%(objectname) %(refname)"}
+	named := map[string]bool{}
+	for _, n := range baseNames {
+		named[n] = true
+		args = append(args, "refs/heads/"+n, "refs/remotes/*/"+n)
+	}
+	for _, r := range []string{created, c.remoteHead} {
+		if r != "" {
+			args = append(args, "refs/heads/"+r, "refs/remotes/"+r)
+		}
+	}
+	out, err := baseGit(ctx, root, args...)
+	if err != nil {
+		return c
+	}
+	seen := map[string]bool{}
+	var tips strings.Builder
+	for _, line := range strings.Split(out, "\n") {
+		sha, full, ok := strings.Cut(line, " ")
 		if !ok {
 			continue
 		}
-		sb.WriteString(line + "\n")
-		switch {
-		case strings.HasPrefix(name, "refs/remotes/"):
-			s := strings.TrimPrefix(name, "refs/remotes/")
-			if !strings.HasSuffix(s, "/HEAD") {
-				remote = append(remote, tip{sha, s})
-			}
-		case strings.HasPrefix(name, "refs/heads/"):
-			local = append(local, tip{sha, strings.TrimPrefix(name, "refs/heads/")})
+		short, name := "", ""
+		if s, ok := strings.CutPrefix(full, "refs/heads/"); ok {
+			short, name = s, s
+		} else if s, ok := strings.CutPrefix(full, "refs/remotes/"); ok {
+			_, name, _ = strings.Cut(s, "/")
+			short = s
+		}
+		if short == "" || seen[short] || !named[name] && short != created && short != c.remoteHead {
+			continue
+		}
+		if cur != "HEAD" && (short == cur || strings.HasSuffix(short, "/"+cur)) {
+			continue
+		}
+		seen[short] = true
+		tips.WriteString(sha + " " + short + "\n")
+		c.refs = append(c.refs, short)
+	}
+	if seen[created] {
+		c.created = created
+	}
+	c.tips = tips.String()
+	return c
+}
+
+// rankBases measures every candidate against HEAD and orders them best first:
+// the branch's creation point; then the candidates that can be a base before
+// those that contain HEAD or meet it on one of the branch's own commits (a
+// branch cut from this one, or one it was merged into); then the fewest
+// commits ahead, ties going to origin/HEAD, then to baseNames order, remote
+// refs before local ones, and by name. A candidate with no common history, or
+// that git fails to measure, is left out.
+func rankBases(ctx context.Context, root string, c baseCandidates) []baseOption {
+	type ranked struct {
+		baseOption
+		base bool
+	}
+	var rs []ranked
+	for _, ref := range c.refs {
+		counts, err := baseGit(ctx, root, "rev-list", "--left-right", "--count", "HEAD..."+ref, "--")
+		if err != nil {
+			continue
+		}
+		mb, err := baseGit(ctx, root, "merge-base", "HEAD", ref)
+		if err != nil {
+			continue
+		}
+		var a, b int
+		if _, err := fmt.Sscan(counts, &a, &b); err != nil {
+			continue
+		}
+		rs = append(rs, ranked{baseOption{ref, a, b}, (a > 0 || b == 0) && !c.own[mb]})
+	}
+	order := func(ref string) int {
+		if ref == c.remoteHead {
+			return -1
+		}
+		if i := slices.Index(baseNames, ref[strings.LastIndex(ref, "/")+1:]); i >= 0 {
+			return i
+		}
+		return len(baseNames)
+	}
+	sort.SliceStable(rs, func(i, j int) bool {
+		x, y := rs[i], rs[j]
+		if xc, yc := x.Ref == c.created, y.Ref == c.created; xc != yc {
+			return xc
+		}
+		if x.base != y.base {
+			return x.base
+		}
+		if x.Ahead != y.Ahead {
+			return x.Ahead < y.Ahead
+		}
+		if ox, oy := order(x.Ref), order(y.Ref); ox != oy {
+			return ox < oy
+		}
+		if xr, yr := strings.Contains(x.Ref, "/"), strings.Contains(y.Ref, "/"); xr != yr {
+			return xr
+		}
+		return x.Ref < y.Ref
+	})
+	opts := make([]baseOption, len(rs))
+	for i, r := range rs {
+		opts[i] = r.baseOption
+	}
+	return opts
+}
+
+// gitBaseOptions ranks the bases of branch cur, best first (see rankBases).
+// One ranking runs at a time. The last one is reused while its candidates
+// have not moved and HEAD has only moved forward, unless fresh asks for
+// current counts.
+func gitBaseOptions(root, cur string, fresh bool) []baseOption {
+	ctx, cancel := context.WithTimeout(context.Background(), baseScanTimeout)
+	defer cancel()
+	c := gitBaseCandidates(ctx, root, cur)
+	head, err := baseGit(ctx, root, "rev-parse", "--verify", "--quiet", "HEAD^{commit}")
+	if err != nil {
+		return nil
+	}
+	k := root + "\x00" + cur
+	tuiBases.scan.Lock()
+	defer tuiBases.scan.Unlock()
+	if last, ok := tuiBases.ranked[k]; ok && !fresh && last.tips == c.tips {
+		if last.head == head {
+			return last.opts
+		}
+		if _, err := baseGit(ctx, root, "merge-base", "--is-ancestor", last.head, head); err == nil {
+			last.head = head
+			tuiBases.ranked[k] = last
+			return last.opts
 		}
 	}
-	for _, r := range remote {
-		refs = append(refs, r.short)
+	opts := rankBases(ctx, root, c)
+	if ctx.Err() == nil {
+		tuiBases.ranked[k] = baseRank{head, c.tips, opts}
 	}
-	for _, l := range local {
-		twin := false
-		for _, r := range remote {
-			if strings.HasSuffix(r.short, "/"+l.short) {
-				twin = true
-				break
-			}
-		}
-		if !twin {
-			refs = append(refs, l.short)
-		}
-	}
-	return refs, sb.String()
+	return opts
 }
 
 // tuiBaseRef is the ref the current branch is compared with: the reviewer's
-// choice while it still resolves, else the most likely base. "" when there is
-// nothing to compare with.
+// choice while it still resolves; on the default branch, the default branch;
+// else the best of gitBaseOptions. "" when there is nothing to compare with.
 func tuiBaseRef(root string) string {
 	cur := gitCurrentBranch(root)
-	k := root + "\x00" + cur
 	tuiBases.Lock()
-	chosen := tuiBases.chosen[k]
+	chosen := tuiBases.chosen[root+"\x00"+cur]
 	tuiBases.Unlock()
 	if chosen != "" && gitRevParse(root, chosen) != "" {
 		return chosen
 	}
 	def := gitDefaultBranchRef(root)
-	// On the default branch itself the default branch is the base.
 	if def != "" && cur != "HEAD" && (cur == def || strings.HasSuffix(def, "/"+cur)) {
 		return def
 	}
-	_, refKey := gitRefTips(root)
-	key := gitRevParse(root, "HEAD") + "\n" + gitUpstreamRef(root) + "\n" + refKey
-	tuiBases.Lock()
-	if a, ok := tuiBases.auto[k]; ok && a.key == key {
-		tuiBases.Unlock()
-		return a.ref
+	if opts := gitBaseOptions(root, cur, false); len(opts) > 0 {
+		return opts[0].Ref
 	}
-	tuiBases.Unlock()
-	ref := def
-	if opts := gitBaseOptions(root); len(opts) > 0 {
-		ref = opts[0].Ref
-	}
-	tuiBases.Lock()
-	tuiBases.auto[k] = autoBase{key, ref}
-	tuiBases.Unlock()
-	return ref
+	return ""
 }
 
 // handleTUIBases lists the branches the reviewer can pick as the base, with
@@ -489,7 +568,8 @@ func (s *Server) handleTUIBases(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusBadRequest, "not a git repository")
 		return
 	}
-	k := root + "\x00" + gitCurrentBranch(root)
+	cur := gitCurrentBranch(root)
+	k := root + "\x00" + cur
 	if r.Method == http.MethodPost {
 		if !localPost(w, r) {
 			return
@@ -501,13 +581,13 @@ func (s *Server) handleTUIBases(w http.ResponseWriter, r *http.Request) {
 			fail(w, http.StatusBadRequest, "bad request")
 			return
 		}
-		ok := body.Base == ""
-		for _, o := range gitBaseOptions(root) {
-			ok = ok || o.Ref == body.Base
-		}
-		if !ok {
-			fail(w, http.StatusBadRequest, "not a branch that can be a base: "+body.Base)
-			return
+		if body.Base != "" {
+			ctx, cancel := context.WithTimeout(r.Context(), baseScanTimeout)
+			defer cancel()
+			if !slices.Contains(gitBaseCandidates(ctx, root, cur).refs, body.Base) {
+				fail(w, http.StatusBadRequest, "not a branch that can be a base: "+body.Base)
+				return
+			}
 		}
 		tuiBases.Lock()
 		if body.Base == "" {
@@ -526,10 +606,10 @@ func (s *Server) handleTUIBases(w http.ResponseWriter, r *http.Request) {
 	tuiBases.Lock()
 	chosen := tuiBases.chosen[k]
 	tuiBases.Unlock()
-	opts := gitBaseOptions(root)
+	opts := gitBaseOptions(root, cur, true)
 	if opts == nil {
 		opts = []baseOption{}
 	}
-	cur := tuiBaseRef(root)
-	writeJSON(w, map[string]any{"branch": gitCurrentBranch(root), "current": cur, "chosen": chosen != "" && chosen == cur, "bases": opts})
+	current := tuiBaseRef(root)
+	writeJSON(w, map[string]any{"branch": cur, "current": current, "chosen": chosen != "" && chosen == current, "bases": opts})
 }

@@ -70,6 +70,16 @@ func (m *Model) kickGraph() tea.Cmd {
 	}
 }
 
+// pollGraph reads the graph when the panel is on screen. A hidden panel is
+// not read: showing it with ctrl+g reads it, and otherwise the next refresh
+// tick does.
+func (m *Model) pollGraph() tea.Cmd {
+	if !m.graphOn() {
+		return nil
+	}
+	return m.kickGraph()
+}
+
 // applyGraph installs a read graph. Nothing is disturbed when it equals the
 // one shown; otherwise the cursor stays on the same commit when it still
 // exists, and follows the newest commit while the reviewer has not moved it.
@@ -155,10 +165,7 @@ func (m *Model) setGraphHeight(y int) {
 func (m *Model) toggleGraph() tea.Cmd {
 	m.sz.graphHidden = !m.sz.graphHidden
 	m.relayout()
-	if m.graphWanted() {
-		return m.kickGraph()
-	}
-	return nil
+	return m.pollGraph()
 }
 
 // refreshView re-reads the open file view (the B view) when it knows how.
@@ -200,5 +207,5 @@ func (m *Model) refreshTick() tea.Cmd {
 
 // RefreshNow implements Workbench.
 func (m *Model) RefreshNow() tea.Cmd {
-	return tea.Batch(m.kickGraph(), m.refreshView())
+	return tea.Batch(m.pollGraph(), m.refreshView())
 }

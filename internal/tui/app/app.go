@@ -273,20 +273,20 @@ func (m *Model) update(msg tea.Msg) tea.Cmd {
 		m.stream = msg
 		return waitSnapshot(msg)
 	case snapMsg:
-		return tea.Batch(m.applySnapshot(engine.Snapshot(msg)), m.refreshMeta(), m.kickGraph())
+		return tea.Batch(m.applySnapshot(engine.Snapshot(msg)), m.refreshMeta(), m.pollGraph())
 	case streamMsg:
 		if msg.Err != nil {
 			m.err = msg.Err.Error()
 			return waitSnapshot(m.stream)
 		}
 		m.err = ""
-		return tea.Batch(m.applySnapshot(msg.Snapshot), m.refreshMeta(), m.kickGraph(), waitSnapshot(m.stream))
+		return tea.Batch(m.applySnapshot(msg.Snapshot), m.refreshMeta(), m.pollGraph(), waitSnapshot(m.stream))
 	case graphMsg:
 		return m.applyGraph(msg)
 	case viewMsg:
 		return m.applyView(msg)
 	case refreshTickMsg:
-		return tea.Batch(m.kickGraph(), m.refreshView(), m.refreshTick())
+		return tea.Batch(m.pollGraph(), m.refreshView(), m.refreshTick())
 	case diffMsg:
 		m.applyDiff(msg)
 	case NoticeMsg:

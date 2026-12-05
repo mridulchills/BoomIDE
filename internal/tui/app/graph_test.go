@@ -328,6 +328,57 @@ func TestGraphRefreshesWhenTheChangeStreamFires(t *testing.T) {
 	h.eventually("subject bbb2")
 }
 
+func TestHiddenGraphIsNotRead(t *testing.T) {
+	f := fixture()
+	gf := &engine.GitFake{GraphInfo: graphOf("aaa1")}
+	h := newHarness(t, f, Config{Graph: gf, RefreshInterval: 100 * time.Millisecond})
+	h.start(140, 30)
+	h.must("subject aaa1")
+	stream := func() {
+		s, _ := f.Changes(context.Background())
+		f.Push(s)
+	}
+	quiet := func(why string) {
+		t.Helper()
+		h.pump(250 * time.Millisecond) // a read already in flight lands
+		before := countOps(gf, "graph")
+		h.pump(450 * time.Millisecond)
+		stream()
+		h.pump(150 * time.Millisecond)
+		if n := countOps(gf, "graph"); n != before {
+			t.Errorf("%s: %d reads of a graph that is not on screen", why, n-before)
+		}
+	}
+
+	h.send(ctrlG())
+	quiet("hidden with ctrl+g")
+	gf.SetGraph(graphOf("bbb2"))
+	h.send(ctrlG())
+	h.eventually("subject bbb2")
+
+	h.send(tea.KeyPressMsg{Code: 'b', Mod: tea.ModCtrl})
+	quiet("hidden with the file list")
+	gf.SetGraph(graphOf("ccc3"))
+	h.send(tea.KeyPressMsg{Code: 'b', Mod: tea.ModCtrl})
+	h.eventually("subject ccc3")
+
+	h.send(tea.WindowSizeMsg{Width: 140, Height: 11})
+	quiet("left out of a short window")
+	gf.SetGraph(graphOf("ddd4"))
+	h.send(tea.WindowSizeMsg{Width: 140, Height: 30})
+	h.eventually("subject ddd4")
+
+	// RefreshNow reads only a graph that is shown.
+	h.send(ctrlG())
+	h.pump(250 * time.Millisecond)
+	before := countOps(gf, "graph")
+	h.send(callbackMsg(func(Host) tea.Cmd { return h.m.RefreshNow() }))
+	h.settle()
+	if n := countOps(gf, "graph"); n != before {
+		t.Errorf("RefreshNow read a hidden graph %d times", n-before)
+	}
+}
+
 func TestGraphCursorStaysOnTheSameCommit(t *testing.T) {
 	h, gf, _ := graphHarness(t, graphOf("aaa1", "bbb2", "ccc3"), Config{RefreshInterval: 100 * time.Millisecond})
 	h.start(140, 30)

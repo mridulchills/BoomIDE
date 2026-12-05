@@ -32,7 +32,7 @@ over BoomIDE's existing JSON API:
 | AI commit message (an agent job, polled) and the commit, both refused with 409 when nothing is staged | `/api/tui/commit-message` (new) + `/api/agent/job`, `/api/tui/commit` (new) |
 | Push (never forced) and pull (fast-forward only) | `/api/git/push`, `/api/git/pull` |
 | Commits ahead of the tracking branch, a commit's files, its details, one file's diff in it | `/api/unpushed`, `/api/commitfiles`, `/api/commitdetail`, `/api/diff?ref=<sha>` |
-| The current branch against the default branch | `/api/tui/branch` (new, read-only), then `/api/diff?base=<merge-base>&ref=<head>` per file |
+| The current branch against its base branch | `/api/tui/branch` (new, read-only), then `/api/diff?base=<merge-base>&ref=<head>` per file |
 | The branch graph: commits since the merge-base, base, ahead/behind against base and upstream | `/api/tui/graph` (new, read-only) |
 | The branches that can be the base, and choosing one | `/api/tui/bases` (new; `GET` lists, `POST {"base": ref}` chooses, `""` resets) |
 
@@ -214,19 +214,27 @@ Source Control graph shows for one branch:
    ↓ 2 new commits on origin/dev            incoming base commits, as a count
 ```
 
-- **The base** is not assumed to be `main`. The engine picks, among all remote
-  branches (and local ones that have no remote twin), the one whose merge-base
-  with HEAD leaves the fewest commits on the branch; ties go to `origin/HEAD`,
-  then `main`, `master`, `dev`, `develop`. The branch's own refs are left out,
-  and so is any branch that is strictly ahead of HEAD (a child, not a base)
-  unless nothing else is left. On the default branch itself the default branch
-  is the base. The automatic choice is cached per state of the refs, so polling
-  costs one `for-each-ref`. `B` uses the same base. `b` overrides it (above).
+- **The base** is not assumed to be `main`. On the default branch itself the
+  default branch is the base. Otherwise the engine takes the branch the
+  current branch was created from, as its reflog's creation record
+  (`branch: Created from <ref>`) names it, when that branch still exists.
+  Failing that it ranks a short list of candidates: `origin/HEAD`'s target and
+  the local and remote branches named `main`, `master`, `dev`, `develop`,
+  `staging` or `trunk` that exist. A candidate that contains HEAD (the branch
+  was merged into it), or whose merge-base with HEAD is one of the commits made
+  on the branch (per its reflog; a branch cut from this one), only counts when
+  no other is left. Among the rest the fewest commits ahead wins; ties go to
+  `origin/HEAD`, then that name order. The branch's own refs are never
+  candidates. Ranking runs one at a time with a 10-second limit on its git
+  calls, and the last ranking is reused while the candidates have not moved and
+  HEAD has only moved forward (the agent committing), so polling costs a few
+  `rev-parse`-sized calls. `B` uses the same base. `b` overrides it (above);
+  it lists the same candidates, best first.
   In a pull request review the graph is the pull request's head against its
   base branch, the "upstream" is the head GitHub holds, so commits you added on
   top show as not pushed, and the base cannot be changed.
 - **No upstream** is fine: the upstream line and the pushed/unpushed marks are
-  left out. A branch with nothing ahead says so; no default branch, no
+  left out. A branch with nothing ahead says so; no base branch, no
   commits, or a directory outside git shows the reason in the panel.
 - **Selecting.** `tab` moves focus files → graph → diff. In the graph `j`/`k`,
   `g`/`G`, `pgup`/`pgdn` move; `⏎` (or a click on a commit) opens the commit's
@@ -247,7 +255,9 @@ that changes no listed file moves HEAD without it. So three things re-read git
 state without a key press:
 
 - *The graph* reads when a snapshot arrives on the change stream and every 2
-  seconds (`Config.RefreshInterval`). It reads the engine's `/api/tui/graph`
+  seconds (`Config.RefreshInterval`), but only while the panel is on screen:
+  hidden with `ctrl+g` or `ctrl+b`, or left out of a short window, it is not
+  read until it shows again. It reads the engine's `/api/tui/graph`
   (a few `rev-parse`s and one bounded `git log`); a read is skipped while one is
   in flight, and a change that arrives meanwhile makes it read once more when
   that one ends. The panel redraws only when the graph differs. The cursor

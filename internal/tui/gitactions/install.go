@@ -1,7 +1,7 @@
 // Package gitactions adds git to the terminal UI: stage and unstage files,
 // hunks and selected lines, commit with an AI-written message, push and pull,
 // browse the commits that are not pushed yet, and review the current branch
-// against the default branch.
+// against its base branch.
 //
 // It is built entirely from the app's extension points. Install registers the
 // keys, actions and panels on an app.Config; nothing in the core views knows
@@ -84,7 +84,7 @@ func Install(cfg *app.Config, g engine.Git) {
 		{Keys: []string{"P"}, Action: Push, Context: keymap.Global, Help: "push the branch"},
 		{Keys: []string{"U"}, Action: Pull, Context: keymap.Global, Help: "pull (fast-forward only)"},
 		{Keys: []string{"b"}, Action: ChooseBase, Context: keymap.Global, Help: "choose the base branch the graph and B compare with"},
-		{Keys: []string{"B"}, Action: Branch, Context: keymap.Global, Help: "review this branch against the default branch"},
+		{Keys: []string{"B"}, Action: Branch, Context: keymap.Global, Help: "review this branch against its base branch"},
 	} {
 		cfg.Keys.Register(b)
 	}

@@ -95,8 +95,8 @@ func TestMoveIndexAndLocate(t *testing.T) {
 
 func TestEnsureVisible(t *testing.T) {
 	lines := Lines(sample()) // 7 rows
-	if got := EnsureVisible(lines, 0, 1, 3); got != 3 {
-		t.Errorf("scrolls down to show the commit: %d", got)
+	if got := EnsureVisible(lines, 0, 1, 3); got != 1 {
+		t.Errorf("scrolls down by the smallest amount to show the commit: %d", got)
 	}
 	if got := EnsureVisible(lines, 0, 2, 3); got != 4 {
 		t.Errorf("the last commit brings the merge-base rows into view: %d", got)
@@ -109,6 +109,19 @@ func TestEnsureVisible(t *testing.T) {
 	}
 	if got := EnsureVisible(lines, 9, -1, 4); got != 3 {
 		t.Errorf("scroll is clamped: %d", got)
+	}
+
+	long := sample()
+	long.Behind, long.Commits = 0, nil
+	for i := 0; i < 10; i++ {
+		long.Commits = append(long.Commits, engine.GraphCommit{Hash: string(rune('a' + i))})
+	}
+	ll := Lines(long) // branch, upstream, 10 commits, merge-base
+	if got := EnsureVisible(ll, 0, 3, 5); got != 1 {
+		t.Errorf("one step past the bottom scrolls one row, not a page: %d", got)
+	}
+	if got := EnsureVisible(ll, 1, 9, 5); got != len(ll)-5 {
+		t.Errorf("the last commit brings the merge-base into view: %d", got)
 	}
 }
 

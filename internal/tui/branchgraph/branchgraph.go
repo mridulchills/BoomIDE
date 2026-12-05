@@ -113,14 +113,14 @@ func EnsureVisible(lines []Line, scroll, commit, height int) int {
 	if commit == 0 {
 		top = 0
 	}
-	if commit == len(lines)-1-trailing(lines) {
+	if y == len(lines)-1-trailing(lines) {
 		bottom = len(lines) - 1 // the last commit brings the merge-base into view
 	}
 	if top < scroll {
 		scroll = top
 	}
 	if bottom >= scroll+height {
-		scroll = max(bottom-height+1, top)
+		scroll = min(bottom-height+1, top)
 	}
 	return min(max(scroll, 0), max(len(lines)-height, 0))
 }

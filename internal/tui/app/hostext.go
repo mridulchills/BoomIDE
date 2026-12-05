@@ -30,8 +30,8 @@ type Workbench interface {
 	ShowChanges() (tea.Cmd, bool)
 	// Reload re-reads the change list, and with it the open diff.
 	Reload() tea.Cmd
-	// RefreshNow re-reads the branch graph and the open refreshable file view
-	// without waiting for the next timer tick.
+	// RefreshNow re-reads the branch graph, when it is shown, and the open
+	// refreshable file view without waiting for the next timer tick.
 	RefreshNow() tea.Cmd
 }
 
@@ -66,7 +66,7 @@ const ViewGroup engine.Group = 100
 
 // FileView is a list of files shown in place of the working-tree changes, each
 // with a diff the view itself knows how to read: one commit's files, or the
-// current branch against the default branch.
+// current branch against its base branch.
 type FileView struct {
 	Title string
 	Files []engine.Change // Group is overwritten with ViewGroup

@@ -1,7 +1,9 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"strings"
 	"testing"
@@ -229,6 +231,102 @@ func TestTUIGraphBaseWorksWithOnlyLocalBranches(t *testing.T) {
 	}
 }
 
+func TestTUIGraphBaseOfStackedBranches(t *testing.T) {
+	e, _ := remoteEnv(t)
+	e.git("checkout", "-q", "-b", "feat")
+	e.commitOn("f1.txt", "feat one")
+	// feat2 is cut from feat and goes its own way.
+	e.git("checkout", "-q", "-b", "feat2", "feat")
+	e.commitOn("g.txt", "feat2 own")
+	e.git("checkout", "-q", "feat")
+	e.commitOn("f2.txt", "feat two")
+	c := e.client()
+	cx := ctx(t)
+	// feat2 is nearer than main, but feat was not cut from it.
+	g, err := c.Graph(cx)
+	if err != nil || g.Base != "origin/main" || g.Ahead != 2 {
+		t.Fatalf("feat graph = %+v, %v", g, err)
+	}
+	// feat2's reflog says it was created from feat.
+	e.git("checkout", "-q", "feat2")
+	if g, _ = c.Graph(cx); g.Base != "feat" || g.Ahead != 1 || len(g.Commits) != 1 || g.Commits[0].Subject != "feat2 own" {
+		t.Errorf("feat2 graph = %+v", g)
+	}
+	if b, _ := c.Branch(cx); b.Base != "feat" {
+		t.Errorf("B must use the same base: %+v", b)
+	}
+
+	// An integration branch: staging was cut from one of dev's own commits and
+	// has moved on. It is dev's child, not its base.
+	e.git("checkout", "-q", "main")
+	e.git("checkout", "-q", "-b", "dev")
+	e.commitOn("d1.txt", "dev one")
+	e.git("checkout", "-q", "-b", "staging")
+	e.commitOn("s1.txt", "staging one")
+	e.git("checkout", "-q", "dev")
+	e.commitOn("d2.txt", "dev two")
+	if g, _ = c.Graph(cx); g.Base != "origin/main" || g.Ahead != 2 {
+		t.Errorf("dev graph = %+v", g)
+	}
+	e.git("checkout", "-q", "staging")
+	if g, _ = c.Graph(cx); g.Base != "dev" || g.Ahead != 1 || g.Behind != 1 {
+		t.Errorf("staging graph = %+v", g)
+	}
+}
+
+func TestTUIGraphBaseOfAMergedBranch(t *testing.T) {
+	e, _ := remoteEnv(t)
+	e.git("checkout", "-q", "-b", "other")
+	e.commitOn("o.txt", "other work")
+	e.git("checkout", "-q", "main")
+	e.git("checkout", "-q", "-b", "feature")
+	e.commitOn("f1.txt", "feature one")
+	e.commitOn("f2.txt", "feature two")
+	// feature is merged into main with a merge commit.
+	e.git("checkout", "-q", "main")
+	e.git("merge", "-q", "--no-ff", "-m", "merge feature", "feature")
+	e.git("push", "-q", "origin", "main")
+	e.git("checkout", "-q", "feature")
+	c := e.client()
+	g, err := c.Graph(ctx(t))
+	if err != nil || g.Base != "origin/main" || g.Ahead != 0 || g.Behind != 1 {
+		t.Errorf("merged graph = %+v, %v", g, err)
+	}
+	if b, _ := c.Branch(ctx(t)); b.Base != "origin/main" || len(b.Files) != 0 {
+		t.Errorf("merged B = %+v", b)
+	}
+}
+
+func TestTUIGraphBaseIsKeptWhileTheBranchMovesForward(t *testing.T) {
+	e := newGitEnv(t)
+	e.commitOn("a.txt", "init")
+	e.git("checkout", "-q", "-b", "dev")
+	e.commitOn("d1.txt", "dev one")
+	e.git("checkout", "-q", "main")
+	e.commitOn("m.txt", "main one")
+	e.git("checkout", "-q", "dev")
+	e.git("checkout", "-q", "-b", "feature")
+	e.commitOn("f.txt", "feature work")
+	c := e.client()
+	cx := ctx(t)
+	if g, err := c.Graph(cx); err != nil || g.Base != "dev" || g.Ahead != 1 {
+		t.Fatalf("graph = %+v, %v", g, err)
+	}
+	// Merging main leaves the branch 3 commits ahead of both, a tie main
+	// would win; but the branch only moved forward, so the base stays.
+	e.git("merge", "-q", "--no-ff", "-m", "merge main", "main")
+	if g, _ := c.Graph(cx); g.Base != "dev" || g.Ahead != 3 {
+		t.Errorf("after moving forward = %+v", g)
+	}
+	// A candidate moving ranks them again.
+	e.git("checkout", "-q", "dev")
+	e.commitOn("d2.txt", "dev two")
+	e.git("checkout", "-q", "feature")
+	if g, _ := c.Graph(cx); g.Base != "main" || g.Ahead != 3 {
+		t.Errorf("after dev moved = %+v", g)
+	}
+}
+
 func TestTUIBaseChoiceIsRememberedPerBranch(t *testing.T) {
 	e, _ := remoteEnv(t)
 	e.git("checkout", "-q", "-b", "dev")
@@ -371,9 +469,15 @@ func TestTUIGraphInAPullRequestReview(t *testing.T) {
 // graphScreen is e.screen() with the branch graph panel on and a quick timer.
 func (e *gitEnv) graphScreen() *tuiScreen {
 	e.t.Helper()
+	return e.graphScreenWith(fakePROpener{})
+}
+
+// graphScreenWith is graphScreen with opener opening the pull requests.
+func (e *gitEnv) graphScreenWith(opener prreview.Opener) *tuiScreen {
+	e.t.Helper()
 	client := e.client()
 	sw := engine.NewSwitch(client)
-	reviewer := prreview.New(prreview.Config{Switch: sw, Opener: fakePROpener{}})
+	reviewer := prreview.New(prreview.Config{Switch: sw, Opener: opener})
 	cfg := app.Config{Engine: sw, Graph: sw, PollInterval: -1, RefreshInterval: 150 * time.Millisecond}
 	installTUIFeatures(&cfg, client, reviewer)
 	s := &tuiScreen{t: e.t, m: app.New(cfg), reviewer: reviewer, msgs: make(chan tea.Msg, 64)}
@@ -409,6 +513,57 @@ func TestTUIGraphAndBranchViewFollowCommitsWithoutAKeyPress(t *testing.T) {
 	// The agent switches branches: the graph follows.
 	e.git("checkout", "-q", "dev")
 	s.waitFor("dev → main")
+}
+
+// enginePROpener serves tuiTestPR through a real engine at base.
+type enginePROpener struct{ base string }
+
+func (o enginePROpener) Open(_ context.Context, url string, _ func(string)) (prreview.Session, error) {
+	if url != tuiTestPR {
+		return prreview.Session{}, fmt.Errorf("unknown pull request %s", url)
+	}
+	api := &engine.FakePR{PR: engine.PRInfo{Number: 7, Title: "Add pr", Base: "main", Head: "pr-branch", WriteAccess: true}}
+	return prreview.Session{Client: engine.NewHTTP(o.base, nil), API: api, Close: func() {}}, nil
+}
+
+func TestTUIGraphShowsAnOpenPullRequest(t *testing.T) {
+	pe := newGitEnv(t)
+	pe.commitOn("a.txt", "init")
+	mainSHA := strings.TrimSpace(pe.git("rev-parse", "HEAD"))
+	pe.git("update-ref", "refs/px0/base/7", mainSHA)
+	pe.git("checkout", "-q", "-b", "pr-branch")
+	pe.commitOn("p1.txt", "pr one")
+	prHead := strings.TrimSpace(pe.git("rev-parse", "HEAD"))
+	pe.commitOn("mine.txt", "my fix on top")
+	pe.git("checkout", "-q", "--detach")
+	pr := &prSession{
+		target:   PRTarget{Owner: "o", Repo: "r"},
+		meta:     PRMeta{Number: 7, BaseRef: "main", HeadRef: "pr-branch", HeadSHA: prHead},
+		diffBase: mainSHA,
+	}
+	prBase, stop, err := serveTUIEngine(pe.dir, pr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stop()
+
+	e := newGitEnv(t)
+	e.commitOn("a.txt", "init")
+	e.git("checkout", "-q", "-b", "feature")
+	e.commitOn("f.txt", "local feature commit")
+	s := e.graphScreenWith(enginePROpener{prBase})
+	s.waitFor("local feature commit")
+	if _, err := s.reviewer.Open(ctx(t), tuiTestPR, nil); err != nil {
+		t.Fatal(err)
+	}
+	s.waitFor("pr-branch → main")
+	s.waitFor("my fix on top")
+	s.waitFor("upstream PR #7 head ↑1")
+	// Its commits open from the pull request's checkout, which the local
+	// repository does not have.
+	s.send(tea.KeyPressMsg{Code: tea.KeyTab})
+	s.send(tea.KeyPressMsg{Code: tea.KeyEnter})
+	s.waitFor("1 files +1")
 }
 
 func TestTUIGraphFollowsAPullRequestSwitch(t *testing.T) {

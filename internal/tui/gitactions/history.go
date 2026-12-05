@@ -235,9 +235,9 @@ func (f *feature) openCommitFiles(h app.Host, r commitReader, c engine.Commit) t
 	})
 }
 
-// openBranch compares the current branch with the default branch.
+// openBranch compares the current branch with its base branch.
 func (f *feature) openBranch(h app.Host) tea.Cmd {
-	notify(h, app.NoticeBusy, "Comparing with the default branch…")
+	notify(h, app.NoticeBusy, "Comparing with the base branch…")
 	return async(quickTimeout, func(ctx context.Context) func(app.Host) tea.Cmd {
 		b, err := f.git.Branch(ctx)
 		return func(h app.Host) tea.Cmd {
