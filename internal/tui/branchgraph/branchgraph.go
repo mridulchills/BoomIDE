@@ -361,13 +361,6 @@ func orHead(name string) string {
 	return name
 }
 
-func short(sha string) string {
-	if len(sha) > 7 {
-		return sha[:7]
-	}
-	return sha
-}
-
 // ShortAge compacts git's relative dates: "2 hours ago" is "2h", "3 weeks
 // ago" "3w", "1 year, 2 months ago" "1y". Text it does not recognize is
 // returned unchanged.

@@ -16,6 +16,9 @@ import (
 
 	"px0/internal/tui/app"
 	"px0/internal/tui/engine"
+	"px0/internal/tui/gitactions"
+	"px0/internal/tui/keymap"
+	"px0/internal/tui/nav"
 	"px0/internal/tui/prreview"
 )
 
@@ -142,6 +145,9 @@ func TestTUIGraphWithUpstreamMarksUnpushedCommits(t *testing.T) {
 func TestTUIGraphLimitsCommitsAndCountsTheRest(t *testing.T) {
 	e := newGitEnv(t)
 	e.commitOn("a.txt", "init")
+	for i := 0; i < 3; i++ {
+		e.commitOn("m.txt", "m"+string(rune('0'+i)))
+	}
 	e.git("checkout", "-q", "-b", "long")
 	for i := 0; i < 5; i++ {
 		e.commitOn("f.txt", "c"+string(rune('0'+i)))
@@ -151,13 +157,75 @@ func TestTUIGraphLimitsCommitsAndCountsTheRest(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer stop()
+	// The branch's newest 3 commits and the base's newest 3 under the
+	// merge-base; the branch's other 2 are counted.
 	resp := httpGetJSON(t, base+"/api/tui/graph?limit=3")
-	if int(resp["ahead"].(float64)) != 5 || len(resp["commits"].([]any)) != 3 || int(resp["more"].(float64)) != 2 {
+	var subjects []string
+	for _, c := range resp["commits"].([]any) {
+		subjects = append(subjects, c.(map[string]any)["subject"].(string))
+	}
+	if int(resp["ahead"].(float64)) != 5 || int(resp["more"].(float64)) != 2 ||
+		strings.Join(subjects, " ") != "c4 c3 c2 m2 m1 m0" {
 		t.Errorf("resp = %v", resp)
 	}
 	resp = httpGetJSON(t, base+"/api/tui/graph?limit=junk")
-	if len(resp["commits"].([]any)) != 6 {
+	if len(resp["commits"].([]any)) != 9 {
 		t.Errorf("a bad limit falls back to the default: %v", resp)
+	}
+}
+
+func TestTUIGraphKeepsTheBranchsCommitsWhenTheBaseMovedALot(t *testing.T) {
+	e := newGitEnv(t)
+	at := int64(1767225600)
+	commit := func(msg string) {
+		at += 60
+		t.Setenv("GIT_COMMITTER_DATE", fmt.Sprintf("%d +0000", at))
+		e.git("commit", "-q", "--allow-empty", "-m", msg)
+	}
+	commit("init")
+	e.git("checkout", "-q", "-b", "feature")
+	for i := 0; i < 3; i++ {
+		commit(fmt.Sprintf("own %d", i))
+	}
+	// main gains 120 commits, all newer than the branch's.
+	e.git("checkout", "-q", "main")
+	for i := 0; i < 120; i++ {
+		commit(fmt.Sprintf("main %d", i))
+	}
+	e.git("checkout", "-q", "feature")
+	g, err := e.client().Graph(ctx(t))
+	if err != nil || !g.Available || g.Base != "main" || g.Ahead != 3 || g.Behind != 120 {
+		t.Fatalf("graph = %+v, %v", g, err)
+	}
+	own := ownCommits(g)
+	if len(own) != 3 || own[0].Hash != g.Head || own[0].Subject != "own 2" || own[2].Subject != "own 0" {
+		t.Errorf("own commits = %+v", own)
+	}
+	incoming, history := 0, 0
+	row := map[string]int{}
+	for i, c := range g.Commits {
+		row[c.Hash] = i
+		switch {
+		case c.Class == engine.ClassBase && c.Incoming:
+			incoming++
+		case c.Class == engine.ClassBase:
+			history++
+		}
+	}
+	// The base's new commits are cut at the limit and counted; the merge-base
+	// still shows under them.
+	if incoming != 100 || history != 1 || g.More != 20 {
+		t.Errorf("incoming %d, history %d, more %d", incoming, history, g.More)
+	}
+	if i, ok := row[g.MergeBase]; !ok || i != len(g.Commits)-1 {
+		t.Errorf("merge-base at %d (%v) of %d", i, ok, len(g.Commits))
+	}
+	for i, c := range g.Commits {
+		for _, p := range c.Parents {
+			if j, ok := row[p]; ok && j <= i {
+				t.Errorf("%s is listed before its child %s", g.Commits[j].Subject, c.Subject)
+			}
+		}
 	}
 }
 
@@ -664,25 +732,7 @@ func TestTUIFetchMovesTheBaseLaneAndNothingElse(t *testing.T) {
 	}
 	// Someone else lands a commit on main. Until a fetch, nothing sees it, however
 	// long the graph is read.
-	other := t.TempDir()
-	run := func(dir string, args ...string) {
-		t.Helper()
-		cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
-		if out, err := cmd.CombinedOutput(); err != nil {
-			t.Fatalf("git %v: %v\n%s", args, err, out)
-		}
-	}
-	if out, err := exec.Command("git", "clone", "-q", bare, other).CombinedOutput(); err != nil {
-		t.Fatalf("clone: %v\n%s", err, out)
-	}
-	run(other, "config", "user.email", "o@o")
-	run(other, "config", "user.name", "o")
-	if err := os.WriteFile(filepath.Join(other, "m.txt"), []byte("m\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	run(other, "add", "-A")
-	run(other, "commit", "-q", "-m", "main moves on")
-	run(other, "push", "-q", "origin", "main")
+	pushToMain(t, bare, "main moves on")
 	if g, _ = c.Graph(cx); g.Behind != 0 || len(g.Commits) != 2 {
 		t.Fatalf("the graph moved without a fetch: %+v", g)
 	}
@@ -735,5 +785,82 @@ func TestTUIFetchRefusals(t *testing.T) {
 	defer stop()
 	if got := httpStatus(t, http.MethodGet, base+"/api/tui/fetch"); got == http.StatusOK {
 		t.Errorf("GET /api/tui/fetch = %d", got)
+	}
+}
+
+// pushToMain lands a commit with msg on bare's main from another clone.
+func pushToMain(t *testing.T, bare, msg string) {
+	t.Helper()
+	other := t.TempDir()
+	run := func(dir string, args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	if out, err := exec.Command("git", "clone", "-q", bare, other).CombinedOutput(); err != nil {
+		t.Fatalf("clone: %v\n%s", err, out)
+	}
+	run(other, "config", "user.email", "o@o")
+	run(other, "config", "user.name", "o")
+	if err := os.WriteFile(filepath.Join(other, "m.txt"), []byte(msg+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	run(other, "add", "-A")
+	run(other, "commit", "-q", "-m", msg)
+	run(other, "push", "-q", "origin", "main")
+}
+
+func TestTUIFetchIsRefusedInAPullRequestReview(t *testing.T) {
+	e, bare := remoteEnv(t)
+	e.git("checkout", "-q", "-b", "feature")
+	e.commitOn("f.txt", "feature work")
+	pushToMain(t, bare, "main moves on")
+	originMain := func() string { return strings.TrimSpace(e.git("rev-parse", "origin/main")) }
+	before := originMain()
+	s := e.graphScreen()
+	s.waitFor("feature work")
+	if _, err := s.reviewer.Open(ctx(t), tuiTestPR, nil); err != nil {
+		t.Fatal(err)
+	}
+	s.send(tea.KeyPressMsg{Code: tea.KeyTab})
+	s.press("F")
+	s.waitFor("No fetch in a pull request review")
+	if originMain() != before {
+		t.Fatal("a pull request review fetched the local repository")
+	}
+	// Back on the local changes the same key fetches.
+	s.reviewer.Leave()
+	s.press("F")
+	s.waitFor("Fetched: fetched origin")
+	if originMain() == before {
+		t.Error("the fetch did not move origin/main")
+	}
+}
+
+func TestTUIGraphKeysHideNoGlobalKey(t *testing.T) {
+	e := newGitEnv(t)
+	client := e.client()
+	sw := engine.NewSwitch(client)
+	reviewer := prreview.New(prreview.Config{Switch: sw})
+	cfg := app.Config{Engine: sw, Graph: sw}
+	installTUIFeatures(&cfg, client, reviewer)
+	nav.Install(&cfg, sw)
+	fetchKeys := 0
+	for _, sec := range cfg.Keys.Help(keymap.Graph) {
+		for _, b := range sec.Bindings {
+			for _, k := range b.Keys {
+				if a, ok := cfg.Keys.Lookup(keymap.Global, k); ok {
+					t.Errorf("graph key %q (%s) hides the global %s", k, b.Action, a)
+				}
+				if got, _ := cfg.Keys.Lookup(keymap.Graph, k); got == gitactions.Fetch {
+					fetchKeys++
+				}
+			}
+		}
+	}
+	if fetchKeys == 0 {
+		t.Error("the graph has no fetch key")
 	}
 }

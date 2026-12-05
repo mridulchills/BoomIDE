@@ -183,7 +183,8 @@ type graphCommit struct {
 	// "remote" (only the upstream has it).
 	Class string `json:"class"`
 	// Incoming marks a base commit the branch does not have.
-	Incoming bool `json:"incoming,omitempty"`
+	Incoming bool  `json:"incoming,omitempty"`
+	at       int64 // commit time, Unix seconds
 }
 
 // graphSpec says what a branch graph compares: the checked-out HEAD against
@@ -199,9 +200,10 @@ type graphSpec struct {
 }
 
 // handleTUIGraph describes the checked-out branch as a graph against its base:
-// the commits since the merge-base (newest first), how far the branch and the
-// base have moved apart, and where the branch stands against its upstream. The
-// terminal UI polls it, so it only reads refs and one bounded log.
+// the branch's, the base's and the upstream's commits since the merge-base and
+// the history under it (newest first), how far the branch and the base have
+// moved apart, and where the branch stands against its upstream. The terminal
+// UI polls it, so it only reads refs and bounded logs.
 //
 // In a pull request review the branch is the pull request's head, the base is
 // its base branch, and the "upstream" is the head the forge holds, so the
@@ -212,7 +214,7 @@ func (s *Server) handleTUIGraph(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	root := s.ix.Root()
-	limit := 50
+	limit := 100
 	if n, err := strconv.Atoi(r.URL.Query().Get("limit")); err == nil && n > 0 && n <= 200 {
 		limit = n
 	}
@@ -278,44 +280,31 @@ func gitBranchGraph(root string, spec graphSpec) map[string]any {
 	if spec.upstreamRev != "" {
 		upHead = gitRevParse(root, spec.upstreamRev)
 	}
-	tips := []string{"HEAD", baseHead}
-	if upHead != "" {
-		tips = append(tips, upHead)
-	}
-	commits := gitGraphCommits(root, tips, spec.limit)
-	// The branch's own commits are those the base lacks; with a forced
-	// merge-base (a pull request) they are the ones since it.
-	ownRange := baseHead + "..HEAD"
+	// Each part of the graph has its own budget, so a base that moved a lot
+	// cannot crowd out the branch's own commits: the branch's commits (those
+	// the base lacks; in a pull request, those since its merge-base), the
+	// base's commits the branch lacks, the upstream's own and the history
+	// under the merge-base. Each walk stops at the merge-base or at a tip.
+	ownSince := baseHead
 	if spec.forceMergeSHA != "" {
-		ownRange = spec.forceMergeSHA + "..HEAD"
+		ownSince = spec.forceMergeSHA
 	}
-	own := gitRevSet(root, ownRange, graphSetCap)
-	incoming := gitRevSet(root, "HEAD.."+baseHead, graphSetCap)
-	var remoteOnly map[string]bool
+	own := gitGraphCommits(root, spec.limit, "head", "--topo-order", "HEAD", "^"+ownSince)
+	incoming := gitGraphCommits(root, spec.limit, "base", "--topo-order", baseHead, "^HEAD")
+	for i := range incoming {
+		incoming[i].Incoming = true
+	}
+	var remote []graphCommit
 	if upHead != "" {
-		remoteOnly = gitRevSet(root, "HEAD.."+upHead, graphSetCap)
+		remote = gitGraphCommits(root, spec.limit, "remote", "--topo-order", upHead, "^HEAD", "^"+baseHead)
 	}
-	listedOwn, listedIncoming := 0, 0
-	for i := range commits {
-		c := &commits[i]
-		switch {
-		case own[c.Hash]:
-			c.Class = "head"
-			listedOwn++
-		case incoming[c.Hash]:
-			c.Class, c.Incoming = "base", true
-			listedIncoming++
-		case remoteOnly[c.Hash] && !gitIsAncestor(root, c.Hash, baseHead):
-			c.Class = "remote"
-		default:
-			c.Class = "base"
-		}
-	}
+	history := gitGraphCommits(root, spec.limit, "base", mergeBase)
+	commits := topoOrder(slices.Concat(own, incoming, remote, history))
 	resp := map[string]any{
 		"available": true, "branch": spec.name, "head": head,
 		"base": spec.base, "baseHead": baseHead, "mergeBase": mergeBase,
 		"ahead": ahead, "behind": behind, "commits": commits,
-		"more": max(ahead+behind-listedOwn-listedIncoming, 0),
+		"more": max(ahead+behind-len(own)-len(incoming), 0),
 	}
 	if upHead != "" {
 		resp["upstream"] = spec.upstream
@@ -329,15 +318,14 @@ func gitBranchGraph(root string, spec graphSpec) map[string]any {
 	return resp
 }
 
-// graphSetCap bounds the commit sets the graph classifies its commits with.
+// graphSetCap bounds the set of pushed commits the graph marks against.
 const graphSetCap = 5000
 
-// gitGraphCommits lists the commits reachable from tips in topological order,
-// newest first, at most limit: no commit comes before one of its children, so
-// the lanes can be drawn row by row.
-func gitGraphCommits(root string, tips []string, limit int) []graphCommit {
-	args := append([]string{"log", "--topo-order", fmt.Sprintf("-n%d", limit),
-		"--format=%H%x1f%h%x1f%s%x1f%an%x1f%cr%x1f%P"}, tips...)
+// gitGraphCommits lists at most limit commits of git log's args, all of
+// class.
+func gitGraphCommits(root string, limit int, class string, args ...string) []graphCommit {
+	args = append([]string{"log", fmt.Sprintf("-n%d", limit),
+		"--format=%H%x1f%h%x1f%s%x1f%an%x1f%cr%x1f%ct%x1f%P"}, args...)
 	out, err := gitCmd(root, args...).Output()
 	commits := []graphCommit{}
 	if err != nil {
@@ -345,14 +333,51 @@ func gitGraphCommits(root string, tips []string, limit int) []graphCommit {
 	}
 	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
 		f := strings.Split(line, "\x1f")
-		if len(f) < 6 {
+		if len(f) < 7 {
 			continue
 		}
-		parents := strings.Fields(f[5])
+		at, _ := strconv.ParseInt(f[5], 10, 64)
+		parents := strings.Fields(f[6])
 		commits = append(commits, graphCommit{Hash: f[0], Short: f[1], Subject: f[2], Author: f[3], Date: f[4],
-			Merge: len(parents) > 1, Parents: parents})
+			Merge: len(parents) > 1, Parents: parents, Class: class, at: at})
 	}
 	return commits
+}
+
+// topoOrder orders commits newest first, never one before one of its
+// children, so the lanes can be drawn row by row. Commits of the same age keep
+// their order.
+func topoOrder(commits []graphCommit) []graphCommit {
+	listed := make(map[string]bool, len(commits))
+	for _, c := range commits {
+		listed[c.Hash] = true
+	}
+	children := map[string]int{}
+	for _, c := range commits {
+		for _, p := range c.Parents {
+			if listed[p] {
+				children[p]++
+			}
+		}
+	}
+	out := make([]graphCommit, 0, len(commits))
+	done := make([]bool, len(commits))
+	for range commits {
+		next := -1
+		for i, c := range commits {
+			if !done[i] && children[c.Hash] == 0 && (next < 0 || c.at > commits[next].at) {
+				next = i
+			}
+		}
+		done[next] = true
+		out = append(out, commits[next])
+		for _, p := range commits[next].Parents {
+			if listed[p] {
+				children[p]--
+			}
+		}
+	}
+	return out
 }
 
 // gitRevSet is the set of commits in rng, at most limit of them.

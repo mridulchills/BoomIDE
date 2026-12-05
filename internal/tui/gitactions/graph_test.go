@@ -300,14 +300,14 @@ func TestPickerKeyIsListedInHelp(t *testing.T) {
 
 func TestFetchInTheGraphMovesTheBaseLane(t *testing.T) {
 	u := newGraphUI(t, graphOf("aaaa1111"))
-	u.key("f") // only the graph panel has the key
+	u.key("F") // only the graph panel has the key
 	if n := len(u.calls("fetch")); n != 0 {
 		t.Fatalf("fetch ran from the file list: %d", n)
 	}
 	u.key("tab")
 	u.gf.FetchMessage = "fetched origin"
 	before := len(u.calls("graph"))
-	u.key("f")
+	u.key("F")
 	u.must("Fetched: fetched origin")
 	if n := len(u.calls("fetch")); n != 1 {
 		t.Fatalf("fetch calls = %d", n)
@@ -322,10 +322,10 @@ func TestFetchInTheGraphMovesTheBaseLane(t *testing.T) {
 	}
 	// A failure shows the engine's text and leaves the key usable.
 	u.gf.Err["fetch"] = errors.New("fatal: could not read from remote repository")
-	u.key("f")
+	u.key("F")
 	u.must("Fetch failed: fatal: could not read from remote repository")
 	u.gf.Err["fetch"] = nil
-	u.key("f")
+	u.key("F")
 	if n := len(u.calls("fetch")); n != 3 {
 		t.Errorf("fetch calls = %d", n)
 	}

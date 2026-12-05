@@ -13,7 +13,7 @@ func TestHTTPGraphAndBases(t *testing.T) {
 	var posted string
 	mux := http.NewServeMux()
 	mux.HandleFunc("/api/tui/graph", func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Query().Get("limit") != "50" {
+		if r.URL.Query().Get("limit") != "100" {
 			t.Errorf("limit = %q", r.URL.Query().Get("limit"))
 		}
 		w.Write([]byte(`{"available":true,"branch":"feat","head":"h","base":"origin/dev","baseHead":"bh","mergeBase":"mb",

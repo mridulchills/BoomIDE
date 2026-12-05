@@ -147,7 +147,7 @@ func (h *HTTP) Graph(ctx context.Context) (Graph, error) {
 			Incoming bool     `json:"incoming"`
 		} `json:"commits"`
 	}
-	if err := h.getJSON(ctx, "/api/tui/graph", url.Values{"limit": {"50"}}, &r); err != nil {
+	if err := h.getJSON(ctx, "/api/tui/graph", url.Values{"limit": {"100"}}, &r); err != nil {
 		return Graph{}, err
 	}
 	g := Graph{Available: r.Available, Reason: r.Reason, Name: r.Branch, Head: r.Head, Base: r.Base,

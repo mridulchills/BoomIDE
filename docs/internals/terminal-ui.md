@@ -243,15 +243,19 @@ in coloured lanes.
 - **Labels.** The tip of the checked-out branch, of its upstream and of the base
   carry `[name]` labels in their history's colour (`[HEAD → name]` when the
   panel is 64 columns or wider). Refs that point at one commit share its row.
-- **What is listed.** `/api/tui/graph` returns `git log --topo-order` of `HEAD`,
-  the base and the upstream, at most 50 commits (`limit`, at most 200): no
-  commit comes before one of its children, so the lanes draw row by row. Each
-  commit has its parents and a class (`head`, `base`, `remote`); `incoming`
-  marks base commits the branch lacks. The classes come from `base..HEAD`,
-  `HEAD..base` and `HEAD..upstream` (capped at 5000 commits each). In a pull
-  request review the own commits are those since the pull request's
-  merge-base. The rest, the branch's and the base's commits beyond the 50, are
-  counted ("… N more"); the base's older history is just cut.
+- **What is listed.** `/api/tui/graph` lists four parts, each with its own
+  budget of at most 100 commits (`limit`, at most 200), so a base that moved a
+  lot cannot push the branch's own commits out: the branch's commits
+  (`git log --topo-order HEAD ^base`; in a pull request review, those since
+  the pull request's merge-base), class `head`; the base's commits the branch
+  lacks (`base ^HEAD`), class `base` with `incoming` set; the upstream's own
+  commits (`upstream ^HEAD ^base`), class `remote`; and the history under the
+  merge-base (`git log -n<limit> <merge-base>`), class `base`. Every walk stops
+  at the merge-base or at a tip, so a 2-second poll never walks the whole
+  history. The parts are merged newest first, never a commit before one of
+  its children, so the lanes draw row by row; each commit has its parents. The
+  branch's and the base's commits beyond the budget are counted
+  ("… N more"); the base's older history is just cut.
 
 - **The base** is not assumed to be `main`. On the default branch itself the
   default branch is the base. Otherwise the engine takes the branch the
@@ -291,14 +295,19 @@ in coloured lanes.
   files with its diff, the same view `L` gives, and `esc` returns to your
   changes. In a pull request review the commit is read from the pull request's
   checkout, not the local repository (`engine.CommitSource` follows the
-  `Switch`, while the git actions always act on the local one). `f` fetches
+  `Switch`, while the git actions always act on the local one). `F` fetches
   the remote the base lives on (`engine.Git.Fetch`, `POST /api/tui/fetch`:
   `git fetch --no-tags --prune <remote>` with a 2-minute limit), like VS Code's
   fetch button, and the graph re-reads, so `origin/main` moves and the base
-  lane gains its new commits. It runs only when asked: nothing fetches in the
-  background, and the 2-second refresh only reads local refs. A base that is a
-  local branch has no remote to fetch and a pull request's base moves with `U`;
-  both say so. One push, pull or fetch runs at a time.
+  lane gains its new commits. `F` is bound in no other context, so the graph
+  hides no global key (`f` stays the pull request's fix-with-agent). It runs
+  only when asked: nothing fetches in the background, and the 2-second
+  refresh only reads local refs. A base that is a local branch has no remote
+  to fetch, and the engine of a pull request refuses (its base moves with a
+  pull); both say so. In a pull request review `installTUIFeatures`
+  (`tui_cmd.go`) refuses `F` with a notice and never fetches the local
+  repository, whose base the graph is not showing. One push, pull or fetch
+  runs at a time.
 - **Size.** `ctrl+g` hides or shows the panel. The panel is half of the pane by
   default, at least 6 rows (title included) with at least 4 rows left for the
   files; in a window too short for both it is left out. Drag its title row to

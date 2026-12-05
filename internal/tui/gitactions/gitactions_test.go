@@ -593,7 +593,7 @@ func TestInstallPreservesConfigAndRegistersHelp(t *testing.T) {
 	want := map[keymap.Context]map[string]keymap.Action{
 		keymap.Files:  {"s": StageFile, "u": UnstageFile, "esc": Back, "L": Unpushed, "l": keymap.ListOpen},
 		keymap.Diff:   {"s": StageHunk, "u": UnstageHunk, "l": keymap.SideNew},
-		keymap.Graph:  {"f": Fetch, "j": keymap.GraphDown},
+		keymap.Graph:  {"F": Fetch, "j": keymap.GraphDown},
 		keymap.Global: {"c": Commit, "super+enter": Commit, "P": Push, "U": Pull, "B": Branch, "b": ChooseBase},
 	}
 	for ctx, keys := range want {
@@ -612,7 +612,7 @@ func TestInstallPreservesConfigAndRegistersHelp(t *testing.T) {
 	u := newUI(t)
 	u.send(tea.WindowSizeMsg{Width: 140, Height: 70})
 	u.key("?")
-	for _, h := range []string{"stage the file", "commit staged changes", "push the branch", "pull (fast-forward only)", "review unpushed commits", "review this branch"} {
+	for _, h := range []string{"stage the file", "commit staged changes", "push the branch", "pull (fast-forward only)", "review unpushed commits", "review this branch", "fetch the base's remote"} {
 		u.must(h)
 	}
 }

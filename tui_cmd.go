@@ -91,7 +91,9 @@ func runTUI(args []string) {
 // installTUIFeatures adds the agent hand-off, the git actions on the local
 // repository and pull request review to cfg. Git and review both bind `c` in
 // the diff: it comments on the selection while a pull request is under review
-// and commits otherwise.
+// and commits otherwise. The graph's fetch is refused while a pull request is
+// under review: the graph shows the pull request's base, and the git actions
+// would fetch the local repository's.
 func installTUIFeatures(cfg *app.Config, git engine.Git, reviewer *prreview.Reviewer) {
 	handoff.Install(cfg)
 	gitactions.Install(cfg, git)
@@ -102,6 +104,13 @@ func installTUIFeatures(cfg *app.Config, git engine.Git, reviewer *prreview.Revi
 			return comment(h)
 		}
 		return commit(h)
+	}
+	fetch := cfg.Actions[gitactions.Fetch]
+	cfg.Actions[gitactions.Fetch] = func(h app.Host) tea.Cmd {
+		if _, ok := reviewer.Active(); ok {
+			return app.NotifyError("No fetch in a pull request review: the graph shows the pull request's base")
+		}
+		return fetch(h)
 	}
 }
 
