@@ -267,3 +267,19 @@ func BenchmarkRender(b *testing.B) {
 		Render(g, lines, Params{Width: 40, Height: 20, Cursor: 3}, th)
 	}
 }
+
+// A branch made with `git checkout -b feat origin/main` tracks its base: the
+// base's tip names the ref once, as the base, not once per role.
+func TestUpstreamThatIsTheBaseIsLabelledOnce(t *testing.T) {
+	th := theme.Mocha()
+	g := sample()
+	g.Base, g.Upstream, g.UpHead = "origin/dev", "origin/dev", g.BaseHead
+	tip := g.Commits[0]
+	if got := Labels(g, tip); len(got) != 1 || got[0].Name != "origin/dev" || got[0].Class != engine.ClassBase {
+		t.Errorf("labels on the base tip: %+v", got)
+	}
+	s := plain(Render(g, Lines(g), Params{Width: 80, Height: 9}, th))
+	if n := strings.Count(s, "[origin/dev]"); n != 1 {
+		t.Errorf("[origin/dev] shown %d times:\n%s", n, s)
+	}
+}

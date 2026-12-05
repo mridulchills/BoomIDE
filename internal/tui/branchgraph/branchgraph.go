@@ -348,7 +348,9 @@ func Labels(g engine.Graph, c engine.GraphCommit) []Label {
 	if c.Hash == g.Head && g.Head != "" {
 		out = append(out, Label{Name: orHead(g.Name), Class: engine.ClassHead, Here: true})
 	}
-	if c.Hash == g.UpHead && g.UpHead != "" && g.Upstream != "" {
+	// An upstream that is the base itself (`git checkout -b feat origin/main`)
+	// is labelled once, as the base.
+	if c.Hash == g.UpHead && g.UpHead != "" && g.Upstream != "" && g.Upstream != g.Base {
 		out = append(out, Label{Name: g.Upstream, Class: engine.ClassRemote})
 	}
 	if c.Hash == g.BaseHead && g.BaseHead != "" && g.Base != "" {
