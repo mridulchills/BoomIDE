@@ -19,6 +19,7 @@ const (
 	Global  Context = "global"
 	Files   Context = "files"
 	Diff    Context = "diff"
+	Graph   Context = "graph"
 	Overlay Context = "overlay"
 )
 

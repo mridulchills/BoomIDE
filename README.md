@@ -109,7 +109,11 @@ with color-coded side-by-side diffs inside the terminal, for example in a herdr
 pane. Press `?` for the keys. It also does git: `s`/`u` stage and unstage a file,
 hunk or selected lines, `c` commits with an AI-written message, `P`/`U` push and
 pull, `L` reviews unpushed commits and `B` reviews the branch against the
-default branch. See [docs/internals/terminal-ui.md](docs/internals/terminal-ui.md).
+branch it was cut from. Under the file list a branch graph shows the branch's
+commits against that base (with ahead/behind and the upstream); `⏎` on a commit
+opens its diff, `ctrl+g` hides or shows the graph and `b` picks another base.
+The graph and the `B` and `L` views refresh themselves when the agent commits.
+See [docs/internals/terminal-ui.md](docs/internals/terminal-ui.md).
 Inside herdr, `px0 herdr toggle` opens it beside a coding agent, and `a` types the
 pane. `Cmd+P` opens any file by fuzzy name, `Cmd+Shift+F` searches the whole
 workspace, `o` views the current file and `e` edits it in Neovim (`nvim`).

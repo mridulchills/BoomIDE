@@ -7,7 +7,9 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 
+	"px0/internal/tui/branchgraph"
 	"px0/internal/tui/diffview"
+	"px0/internal/tui/engine"
 	"px0/internal/tui/filelist"
 	"px0/internal/tui/keymap"
 	"px0/internal/tui/theme"
@@ -38,8 +40,11 @@ func (m *Model) render() string {
 	rows = append(rows, m.header())
 
 	list := filelist.Render(m.items, filelist.Params{
-		Width: m.lay.listW, Height: m.lay.bodyH, Scroll: m.fScroll, Cursor: m.cursor, Focused: m.focus == keymap.Files, HScroll: m.fHScroll,
+		Width: m.lay.listW, Height: m.lay.listH, Scroll: m.fScroll, Cursor: m.cursor, Focused: m.focus == keymap.Files, HScroll: m.fHScroll,
 	}, m.th)
+	if m.lay.hasGraph() {
+		list = append(list, m.graphPane()...)
+	}
 	right := m.rightPane()
 	sep := theme.Paint("│", m.th.Surface1, m.th.Base, false)
 	for y := 0; y < m.lay.bodyH; y++ {
@@ -55,6 +60,27 @@ func (m *Model) render() string {
 		rows = m.overlay(rows)
 	}
 	return strings.Join(rows, "\n")
+}
+
+// graphPane is the branch graph panel under the file list: a title row and
+// graphRows rows, each listW wide.
+func (m *Model) graphPane() []string {
+	w, h := m.lay.listW, m.lay.graphRows()
+	g := m.graph
+	if !m.gLoaded {
+		g = engine.Graph{Reason: "reading…"}
+		if m.gFailed != "" {
+			g.Reason = m.gFailed
+		}
+	}
+	lines := m.gLines
+	if !m.gLoaded {
+		lines = branchgraph.Lines(g)
+	}
+	rows := []string{branchgraph.Header(w, m.focus == keymap.Graph, m.th)}
+	return append(rows, branchgraph.Render(g, lines, branchgraph.Params{
+		Width: w, Height: h, Scroll: m.gScroll, Cursor: m.gCursor, Focused: m.focus == keymap.Graph,
+	}, m.th)...)
 }
 
 func (m *Model) header() string {

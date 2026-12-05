@@ -41,6 +41,17 @@ const (
 	SplitOldNarr Action = "layout.old-narrower"
 	SplitOldWide Action = "layout.old-wider"
 
+	// The branch graph panel under the file list.
+	GraphToggle   Action = "graph.toggle"
+	GraphDown     Action = "graph.down"
+	GraphUp       Action = "graph.up"
+	GraphFirst    Action = "graph.first"
+	GraphLast     Action = "graph.last"
+	GraphPageDown Action = "graph.page-down"
+	GraphPageUp   Action = "graph.page-up"
+	GraphOpen     Action = "graph.open"
+	GraphBack     Action = "graph.back"
+
 	OverlayClose Action = "overlay.close"
 	OverlayDown  Action = "overlay.down"
 	OverlayUp    Action = "overlay.up"
@@ -52,13 +63,14 @@ func Default() *Map {
 	for _, b := range []Binding{
 		{[]string{"q", "ctrl+c"}, Quit, Global, "quit"},
 		{[]string{"?"}, Help, Global, "show this help"},
-		{[]string{"tab"}, FocusToggle, Global, "switch between files and diff"},
+		{[]string{"tab"}, FocusToggle, Global, "switch between files, branch graph and diff"},
 		{[]string{"v"}, ViewToggle, Global, "toggle side-by-side / unified"},
 		{[]string{"]"}, FileNext, Global, "next changed file"},
 		{[]string{"["}, FilePrev, Global, "previous changed file"},
 		{[]string{"<"}, ListNarrow, Global, "narrower file list"},
 		{[]string{">"}, ListWiden, Global, "wider file list"},
 		{[]string{"ctrl+b"}, ListToggle, Global, "hide / show the file list"},
+		{[]string{"ctrl+g"}, GraphToggle, Global, "hide / show the branch graph under the file list"},
 		{[]string{"-"}, SplitOldNarr, Global, "narrower old column (side by side)"},
 		{[]string{"=", "+"}, SplitOldWide, Global, "wider old column (side by side)"},
 
@@ -88,6 +100,15 @@ func Default() *Map {
 		{[]string{"0"}, ScrollReset, Diff, "scroll back to the first column"},
 		{[]string{"V"}, SelectToggle, Diff, "start / end line selection"},
 		{[]string{"esc"}, DiffBack, Diff, "clear selection, then back to files"},
+
+		{[]string{"j", "down"}, GraphDown, Graph, "next commit"},
+		{[]string{"k", "up"}, GraphUp, Graph, "previous commit"},
+		{[]string{"g", "home"}, GraphFirst, Graph, "newest commit"},
+		{[]string{"G", "end"}, GraphLast, Graph, "oldest commit"},
+		{[]string{"pgdown", "ctrl+d"}, GraphPageDown, Graph, "page down"},
+		{[]string{"pgup", "ctrl+u"}, GraphPageUp, Graph, "page up"},
+		{[]string{"enter", "l", "right"}, GraphOpen, Graph, "open the commit's files and diff"},
+		{[]string{"esc", "h", "left"}, GraphBack, Graph, "back to the file list"},
 
 		{[]string{"esc", "?", "q"}, OverlayClose, Overlay, "close"},
 		{[]string{"j", "down"}, OverlayDown, Overlay, "scroll down"},

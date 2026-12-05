@@ -1,0 +1,220 @@
+package branchgraph
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/charmbracelet/x/ansi"
+
+	"px0/internal/tui/engine"
+	"px0/internal/tui/theme"
+)
+
+func sample() engine.Graph {
+	return engine.Graph{
+		Available: true, Name: "feat/x", Base: "origin/dev", MergeBase: "9f8e7d6c5b4a", Ahead: 3, Behind: 2,
+		Upstream: "origin/feat/x", UpAhead: 1,
+		Commits: []engine.GraphCommit{
+			{Hash: "aaa1", Short: "aaa1", Subject: "fix the thing", Author: "Bob", Date: "2 hours ago", Unpushed: true},
+			{Hash: "bbb2", Short: "bbb2", Subject: "merge dev", Author: "Amy", Date: "3 days ago", Merge: true},
+			{Hash: "ccc3", Short: "ccc3", Subject: "start", Author: "Bob", Date: "2 weeks ago"},
+		},
+	}
+}
+
+func plain(rows []string) string {
+	for i := range rows {
+		rows[i] = ansi.Strip(rows[i])
+	}
+	return strings.Join(rows, "\n")
+}
+
+func TestLinesOrderAndKinds(t *testing.T) {
+	kinds := func(g engine.Graph) []Kind {
+		var out []Kind
+		for _, l := range Lines(g) {
+			out = append(out, l.Kind)
+		}
+		return out
+	}
+	got := kinds(sample())
+	want := []Kind{KindBranch, KindUpstream, KindCommit, KindCommit, KindCommit, KindBase, KindIncoming}
+	if len(got) != len(want) {
+		t.Fatalf("kinds = %v, want %v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("kinds = %v, want %v", got, want)
+		}
+	}
+	g := sample()
+	g.Upstream, g.Behind, g.More = "", 0, 4
+	if got := kinds(g); got[1] != KindCommit || got[len(got)-2] != KindMore || got[len(got)-1] != KindBase {
+		t.Errorf("no upstream, no incoming, more: %v", got)
+	}
+	g.Commits = nil
+	if got := kinds(g); got[1] != KindNote {
+		t.Errorf("no commits: %v", got)
+	}
+	if got := kinds(engine.Graph{Reason: "no default branch"}); len(got) != 1 || got[0] != KindNote {
+		t.Errorf("unavailable: %v", got)
+	}
+}
+
+func TestMoveIndexAndLocate(t *testing.T) {
+	g := sample()
+	if Move(g, -1, 1) != 0 || Move(g, -1, -1) != 0 {
+		t.Error("from no cursor a step lands on the first commit")
+	}
+	if Move(g, 0, -5) != 0 || Move(g, 1, 9) != 2 || Move(g, 0, 1) != 1 {
+		t.Error("moves clamp to the list")
+	}
+	if Move(engine.Graph{}, 0, 1) != -1 {
+		t.Error("an empty graph has no cursor")
+	}
+	if IndexOf(g, "bbb2") != 1 || IndexOf(g, "zzz") != -1 || IndexOf(g, "") != -1 {
+		t.Error("IndexOf")
+	}
+	lines := Lines(g)
+	if LineOf(lines, 2) != 4 || LineOf(lines, 7) != -1 {
+		t.Errorf("LineOf = %d", LineOf(lines, 2))
+	}
+	if i, ok := Locate(lines, 0, 3); !ok || i != 1 {
+		t.Errorf("Locate = %d %v", i, ok)
+	}
+	if _, ok := Locate(lines, 0, 0); ok {
+		t.Error("the summary row is not a commit")
+	}
+	if _, ok := Locate(lines, 0, -1); ok {
+		t.Error("above the panel")
+	}
+	if i, ok := Locate(lines, 1, 2); !ok || i != 1 {
+		t.Errorf("Locate with scroll = %d %v", i, ok)
+	}
+}
+
+func TestEnsureVisible(t *testing.T) {
+	lines := Lines(sample()) // 7 rows
+	if got := EnsureVisible(lines, 0, 1, 3); got != 3 {
+		t.Errorf("scrolls down to show the commit: %d", got)
+	}
+	if got := EnsureVisible(lines, 0, 2, 3); got != 4 {
+		t.Errorf("the last commit brings the merge-base rows into view: %d", got)
+	}
+	if got := EnsureVisible(lines, 4, 0, 3); got != 0 {
+		t.Errorf("the first commit brings the summary into view: %d", got)
+	}
+	if got := EnsureVisible(lines, 3, 1, 4); got != 3 {
+		t.Errorf("a visible commit does not move the view: %d", got)
+	}
+	if got := EnsureVisible(lines, 9, -1, 4); got != 3 {
+		t.Errorf("scroll is clamped: %d", got)
+	}
+}
+
+func TestRenderWidthsAndContent(t *testing.T) {
+	th := theme.Mocha()
+	g := sample()
+	lines := Lines(g)
+	for _, w := range []int{14, 22, 30, 42, 80} {
+		rows := Render(g, lines, Params{Width: w, Height: 9, Cursor: 1, Focused: true}, th)
+		if len(rows) != 9 {
+			t.Fatalf("rows = %d", len(rows))
+		}
+		for i, r := range rows {
+			if got := ansi.StringWidth(r); got != w {
+				t.Errorf("width %d row %d is %d wide: %q", w, i, got, ansi.Strip(r))
+			}
+		}
+	}
+	wide := plain(Render(g, lines, Params{Width: 80, Height: 9, Cursor: 0}, th))
+	for _, want := range []string{"feat/x → origin/dev ↑3 ↓2", "upstream origin/feat/x ↑1", "HEAD", "aaa1", "fix the thing", "2h", "Bob",
+		"◎", "○", "◆ origin/dev  merge-base 9f8e7d6", "↓ 2 new commits on origin/dev"} {
+		if !strings.Contains(wide, want) {
+			t.Errorf("wide panel lacks %q:\n%s", want, wide)
+		}
+	}
+	if !strings.Contains(wide, "●") {
+		t.Errorf("an unpushed commit is a filled node:\n%s", wide)
+	}
+	narrow := plain(Render(g, lines, Params{Width: 22, Height: 9, Cursor: 0}, th))
+	for _, l := range strings.Split(narrow, "\n") {
+		if strings.Contains(l, "aaa1") && strings.Contains(l, "Bob") {
+			t.Errorf("a narrow row with a long subject drops the author:\n%s", narrow)
+		}
+	}
+	if !strings.Contains(narrow, "aaa1") {
+		t.Errorf("a narrow panel keeps the sha:\n%s", narrow)
+	}
+	// Scrolled: the first rows are gone, rows past the end are blank.
+	rows := Render(g, lines, Params{Width: 40, Height: 3, Scroll: 5}, th)
+	if s := plain(rows); !strings.Contains(s, "◆") || strings.Contains(s, "feat/x") {
+		t.Errorf("scrolled view:\n%s", s)
+	}
+}
+
+func TestRenderWithoutUpstreamAndUnavailable(t *testing.T) {
+	th := theme.Mocha()
+	g := sample()
+	g.Upstream, g.Behind = "", 1
+	s := plain(Render(g, Lines(g), Params{Width: 60, Height: 8}, th))
+	if strings.Contains(s, "upstream") || strings.Contains(s, "○") || !strings.Contains(s, "↓ 1 new commit on") {
+		t.Errorf("no upstream:\n%s", s)
+	}
+	g.Upstream, g.UpAhead = "origin/feat/x", 0
+	if s := plain(Render(g, Lines(g), Params{Width: 60, Height: 3}, th)); !strings.Contains(s, "origin/feat/x ✓") {
+		t.Errorf("in sync with the upstream:\n%s", s)
+	}
+	un := engine.Graph{Reason: "no default branch (main or master) found"}
+	if s := plain(Render(un, Lines(un), Params{Width: 60, Height: 2}, th)); !strings.Contains(s, "No graph: no default branch") {
+		t.Errorf("unavailable:\n%s", s)
+	}
+	if Note(engine.Graph{}) != "No graph yet" || Note(engine.Graph{Available: true, Base: "main"}) != "No commits ahead of main" {
+		t.Error("Note")
+	}
+	empty := engine.Graph{Available: true, Name: "", Base: "main", MergeBase: "abc"}
+	if s := plain(Render(empty, Lines(empty), Params{Width: 50, Height: 4}, th)); !strings.Contains(s, "HEAD → main") || !strings.Contains(s, "No commits ahead of main") {
+		t.Errorf("on the base:\n%s", s)
+	}
+	more := sample()
+	more.More = 12
+	if s := plain(Render(more, Lines(more), Params{Width: 50, Height: 9}, th)); !strings.Contains(s, "… 12 more") {
+		t.Errorf("more:\n%s", s)
+	}
+}
+
+func TestHeader(t *testing.T) {
+	th := theme.Mocha()
+	for _, focused := range []bool{true, false} {
+		h := Header(30, focused, th)
+		if ansi.StringWidth(h) != 30 || !strings.Contains(ansi.Strip(h), "Branch graph") {
+			t.Errorf("header = %q", ansi.Strip(h))
+		}
+	}
+	if ansi.StringWidth(Header(5, false, th)) != 5 {
+		t.Error("a narrow header is cut")
+	}
+}
+
+func TestShortAge(t *testing.T) {
+	for in, want := range map[string]string{
+		"2 hours ago": "2h", "1 minute ago": "1m", "45 seconds ago": "45s", "3 days ago": "3d", "2 weeks ago": "2w",
+		"5 months ago": "5mo", "1 year, 2 months ago": "1y", "": "", "yesterday": "yesterday", "3 fortnights ago": "3 fortnights ago",
+	} {
+		if got := ShortAge(in); got != want {
+			t.Errorf("ShortAge(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func BenchmarkRender(b *testing.B) {
+	g := sample()
+	for i := 0; i < 200; i++ {
+		g.Commits = append(g.Commits, g.Commits[0])
+	}
+	lines := Lines(g)
+	th := theme.Mocha()
+	for b.Loop() {
+		Render(g, lines, Params{Width: 40, Height: 20, Cursor: 3}, th)
+	}
+}

@@ -33,11 +33,13 @@ over BoomIDE's existing JSON API:
 | Push (never forced) and pull (fast-forward only) | `/api/git/push`, `/api/git/pull` |
 | Commits ahead of the tracking branch, a commit's files, its details, one file's diff in it | `/api/unpushed`, `/api/commitfiles`, `/api/commitdetail`, `/api/diff?ref=<sha>` |
 | The current branch against the default branch | `/api/tui/branch` (new, read-only), then `/api/diff?base=<merge-base>&ref=<head>` per file |
+| The branch graph: commits since the merge-base, base, ahead/behind against base and upstream | `/api/tui/graph` (new, read-only) |
+| The branches that can be the base, and choosing one | `/api/tui/bases` (new; `GET` lists, `POST {"base": ref}` chooses, `""` resets) |
 
 Every state-changing call is a JSON `POST` carrying the engine's own address in
 its `Origin` header, which is what the engine's `localPost` check requires.
-The four git `/api/tui/*` endpoints are the only engine additions for git. The
-read-only two live in `tui_api.go`, because no existing endpoint gave a
+The git `/api/tui/*` endpoints are the only engine additions for git. The
+read-only ones (branch, graph, bases, per-side diff) live in `tui_api.go`, because no existing endpoint gave a
 per-side index diff or a merge-base comparison. The commit two live in
 `tui_commit.go` and reuse the browser's commit and prompt code, but they never
 stage: the browser's `/api/git/commit` and `/api/git/commit-message` run
@@ -82,6 +84,7 @@ Each package has a small surface and tests plus a benchmark (`make verify`).
 | `internal/tui/keymap` | Central data-driven key table: contexts, actions, bindings, canonical key names (`cmd` is `super`), and help generation. |
 | `internal/tui/selection` | The `Selection` value (path, side, line range, text) and the `Sink` interface (`Send(selection, comment)`) with a no-op default. |
 | `internal/tui/diffview` | Draws a `diffmodel.Model` into exactly-sized rows for the viewport only, maps screen positions to rows/sides, and extracts a `Selection`. |
+| `internal/tui/branchgraph` | Pure, like `filelist`: turns an `engine.Graph` into the branch graph panel's rows (summary, upstream, commit nodes, merge-base, incoming count), moves the commit cursor, scrolls, and hit-tests clicks. |
 | `internal/tui/filelist` | The same for the file panel: grouping, cursor movement, scrolling, hit testing. |
 | `internal/tui/hunkpatch` | Pure: builds the patch text for a whole hunk or for only the selected changed lines, for staging or unstaging. |
 | `internal/tui/textedit` | A small multi-line text buffer with a cursor, used for the commit message. |
@@ -139,14 +142,22 @@ Each package has a small surface and tests plus a benchmark (`make verify`).
   - `L` in the file list lists the commits the branch is ahead of its
     upstream. `⏎` on one opens its files in the normal file list, each with
     the diff that commit made. `l` keeps its usual meaning.
-  - `B` lists the files the branch changes against the default branch
-    (`origin/HEAD`, else `origin/main`, `origin/master`, `main`, `master`) from
-    their merge-base, committed changes only.
+  - `B` lists the files the branch changes against its base branch (the branch
+    it was most likely cut from, see "Branch graph and live refresh"; `main`
+    is not assumed) from their merge-base, committed changes only.
   - `esc` in the file list leaves a commit or branch view for your changes.
+  - `b` lists the branches the current branch could be based on; `⏎` makes the
+    highlighted one the base (the graph and `B` switch at once), `a` goes back
+    to the automatic choice. The choice is kept for the session, per
+    repository and branch. It is refused in a pull request review, where the
+    base is the pull request's.
+  - The branch graph (below) and the open `B` and `L` views refresh on their
+    own; see "Live refresh".
   - Every failure shows in the footer; none ends the session.
   Sideways scrolling and sizes (see below): shift+left/right scroll the focused
   pane, `0` returns to column 0, `<`/`>` resize the file list, `-`/`=` (or `+`)
-  move the old/new divider, `ctrl+b` hides or shows the file list.
+  move the old/new divider, `ctrl+b` hides or shows the file list, `ctrl+g` the
+  branch graph under it.
 - **Code navigation** (`internal/tui/nav`). Keys: `cmd+p` finder, `cmd+shift+f`
   search, `o` view the current file, `e` edit it.
   - *File finder.* A query box over live fuzzy results from `/api/find`.
@@ -186,6 +197,74 @@ Each package has a small surface and tests plus a benchmark (`make verify`).
 - **Kitty keyboard protocol.** The view requests keyboard enhancements, so
   terminals that report them (Ghostty) deliver Cmd chords as `super+<key>`;
   other terminals keep working with single keys.
+
+### Branch graph and live refresh
+
+The file list pane is split: changed files on top, the **branch graph** below
+(`internal/tui/branchgraph`, drawn by `app/graph.go`). It shows what VS Code's
+Source Control graph shows for one branch:
+
+```
+ ⎇ Branch graph
+ feat/x → origin/dev ↑3 ↓2        branch, base, commits ahead and behind the base
+   upstream origin/feat/x ↑1       the upstream, when one exists (✓ when level)
+ ● a1b2c3d HEAD  fix the thing  2h  bob     ● not on the upstream yet
+ ○ 9d8c7b6 add the thing        3h  bob     ○ pushed, ◎ a merge commit
+ ◆ origin/dev  merge-base 4e5f6a7           where the branch meets the base
+   ↓ 2 new commits on origin/dev            incoming base commits, as a count
+```
+
+- **The base** is not assumed to be `main`. The engine picks, among all remote
+  branches (and local ones that have no remote twin), the one whose merge-base
+  with HEAD leaves the fewest commits on the branch; ties go to `origin/HEAD`,
+  then `main`, `master`, `dev`, `develop`. The branch's own refs are left out,
+  and so is any branch that is strictly ahead of HEAD (a child, not a base)
+  unless nothing else is left. On the default branch itself the default branch
+  is the base. The automatic choice is cached per state of the refs, so polling
+  costs one `for-each-ref`. `B` uses the same base. `b` overrides it (above).
+  In a pull request review the graph is the pull request's head against its
+  base branch, the "upstream" is the head GitHub holds, so commits you added on
+  top show as not pushed, and the base cannot be changed.
+- **No upstream** is fine: the upstream line and the pushed/unpushed marks are
+  left out. A branch with nothing ahead says so; no default branch, no
+  commits, or a directory outside git shows the reason in the panel.
+- **Selecting.** `tab` moves focus files → graph → diff. In the graph `j`/`k`,
+  `g`/`G`, `pgup`/`pgdn` move; `⏎` (or a click on a commit) opens the commit's
+  files with its diff, the same view `L` gives, and `esc` returns to your
+  changes. In a pull request review the commit is read from the pull request's
+  checkout, not the local repository (`engine.CommitSource` follows the
+  `Switch`, while the git actions always act on the local one). A long commit
+  list is cut at 100 commits; the rest is counted ("… N more").
+- **Size.** `ctrl+g` hides or shows the panel. The panel is half of the pane by
+  default, at least 6 rows (title included) with at least 4 rows left for the
+  files; in a window too short for both it is left out. Drag its title row to
+  resize it. The width keys and the width divider work as before, and the
+  panel goes away with the file list (`ctrl+b`).
+
+**Live refresh.** The change stream fires when the file list changes, and a
+commit does empty part of it, but a pull, a push, a checkout, or a commit
+that changes no listed file moves HEAD without it. So three things re-read git
+state without a key press:
+
+- *The graph* reads when a snapshot arrives on the change stream and every 2
+  seconds (`Config.RefreshInterval`). It reads the engine's `/api/tui/graph`
+  (a few `rev-parse`s and one bounded `git log`); a read is skipped while one is
+  in flight, and a change that arrives meanwhile makes it read once more when
+  that one ends. The panel redraws only when the graph differs. The cursor
+  stays on the same commit by hash; it follows the newest commit until you move
+  it; if the commit is gone (a rebase) it stays at the same position. A failed
+  read keeps the graph shown. If the engine behind a `Switch` cannot draw a
+  graph, the panel is cleared rather than keep showing the previous engine's.
+- *The `B` view* is a `FileView` with a `Rev` and a `Refresh`. On the same timer
+  the app calls `Refresh`; when the files or `Rev` changed it replaces the list
+  and keeps the open file selected while it is still listed (nearest file
+  otherwise), re-reading its diff. A failed or unavailable read keeps the view;
+  leaving the view stops refreshing it. Commit views are fixed points and do
+  not refresh.
+- *The `L` panel* starts its own timer (`unpushedTick`, numbered per opening so
+  an earlier opening's timer stops) and swaps in the re-read list keeping the
+  cursor on the same commit; when everything has been pushed it closes and says
+  so.
 
 ### Sizes and sideways scrolling
 

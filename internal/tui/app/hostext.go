@@ -30,6 +30,9 @@ type Workbench interface {
 	ShowChanges() (tea.Cmd, bool)
 	// Reload re-reads the change list, and with it the open diff.
 	Reload() tea.Cmd
+	// RefreshNow re-reads the branch graph and the open refreshable file view
+	// without waiting for the next timer tick.
+	RefreshNow() tea.Cmd
 }
 
 // Callback is a message that runs on the app's own goroutine with the Host. An
@@ -68,6 +71,13 @@ type FileView struct {
 	Title string
 	Files []engine.Change // Group is overwritten with ViewGroup
 	Diff  func(ctx context.Context, path string) (engine.FileDiff, error)
+	// Rev names the state the view was read at (a head SHA, say). Refresh
+	// replaces the view only when Rev or the files differ.
+	Rev string
+	// Refresh, when set, re-reads the view. The app calls it on a timer while
+	// the view is open and keeps the cursor on the same file when it is still
+	// listed. A failed refresh keeps the view shown.
+	Refresh func(ctx context.Context) (FileView, error)
 }
 
 // DiffTarget is where the diff cursor is: the open diff, the hunk the cursor

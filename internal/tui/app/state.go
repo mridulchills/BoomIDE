@@ -14,7 +14,7 @@ import (
 )
 
 // listHeight is the file list's visible rows.
-func (m *Model) listHeight() int { return m.lay.bodyH }
+func (m *Model) listHeight() int { return m.lay.listH }
 
 // applySnapshot installs a new change list. The open file stays open while it
 // is still listed; if it vanished (committed, reverted) the nearest file opens
@@ -196,6 +196,7 @@ func (m *Model) clampAll() {
 	m.dCursor = min(max(m.dCursor, 0), max(n-1, 0))
 	m.dScroll = min(max(m.dScroll, 0), max(n-m.lay.diffH, 0))
 	m.fScroll = min(max(m.fScroll, 0), max(len(m.items)-m.listHeight(), 0))
+	m.gScroll = min(max(m.gScroll, 0), max(len(m.gLines)-m.lay.graphRows(), 0))
 	m.fHScroll = min(max(m.fHScroll, 0), filelist.MaxScroll(m.listLong, m.lay.listW))
 	limit := 0
 	if m.cur != nil && m.cur.model != nil {
@@ -208,8 +209,17 @@ func (m *Model) clampAll() {
 // and keeps the view consistent with it.
 func (m *Model) relayout() {
 	m.lay = layoutFor(m.w, m.h, m.sz)
+	if m.graphWanted() {
+		m.lay = m.lay.withGraph(m.sz.graphH)
+	}
 	if m.lay.listW == 0 && m.focus == keymap.Files {
 		m.focus = keymap.Diff // a hidden list cannot hold focus
+	}
+	if !m.lay.hasGraph() && m.focus == keymap.Graph {
+		m.focus = keymap.Files // a hidden graph cannot hold focus
+		if !m.lay.hasList() {
+			m.focus = keymap.Diff
+		}
 	}
 	m.syncMode()
 	m.clampAll()

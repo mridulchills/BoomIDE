@@ -33,6 +33,7 @@ const (
 	Unpushed    keymap.Action = "git.unpushed"
 	Branch      keymap.Action = "git.branch"
 	Back        keymap.Action = "git.back"
+	ChooseBase  keymap.Action = "git.base"
 )
 
 // Timeouts for the engine calls. A push or pull talks to the network, so it
@@ -50,6 +51,10 @@ type feature struct {
 	syncing bool // a push or pull is in flight
 	commit  *commitPanel
 	commits *commitsPanel
+	bases   *basePanel
+	// src reads the branch graph's commits. It follows the engine, so in a pull
+	// review it reads the pull request's checkout; git acts on the local one.
+	src engine.CommitSource
 }
 
 // Install adds the git keys, actions and panels to cfg. A nil cfg.Keys is
@@ -58,6 +63,12 @@ func Install(cfg *app.Config, g engine.Git) {
 	f := &feature{git: g}
 	f.commit = &commitPanel{f: f}
 	f.commits = &commitsPanel{f: f}
+	f.bases = &basePanel{f: f}
+	f.src = cfg.Graph
+	if f.src == nil {
+		f.src, _ = g.(engine.CommitSource)
+	}
+	cfg.OpenCommit = f.openGraphCommit
 
 	if cfg.Keys == nil {
 		cfg.Keys = keymap.Default()
@@ -72,6 +83,7 @@ func Install(cfg *app.Config, g engine.Git) {
 		{Keys: []string{"c", "cmd+enter"}, Action: Commit, Context: keymap.Global, Help: "commit staged changes"},
 		{Keys: []string{"P"}, Action: Push, Context: keymap.Global, Help: "push the branch"},
 		{Keys: []string{"U"}, Action: Pull, Context: keymap.Global, Help: "pull (fast-forward only)"},
+		{Keys: []string{"b"}, Action: ChooseBase, Context: keymap.Global, Help: "choose the base branch the graph and B compare with"},
 		{Keys: []string{"B"}, Action: Branch, Context: keymap.Global, Help: "review this branch against the default branch"},
 	} {
 		cfg.Keys.Register(b)
@@ -88,6 +100,7 @@ func Install(cfg *app.Config, g engine.Git) {
 		Unpushed:    f.openUnpushed,
 		Branch:      f.openBranch,
 		Back:        f.back,
+		ChooseBase:  f.openBases,
 	}
 	if cfg.Actions == nil {
 		cfg.Actions = map[keymap.Action]app.ActionFunc{}
@@ -95,7 +108,7 @@ func Install(cfg *app.Config, g engine.Git) {
 	for a, fn := range actions {
 		cfg.Actions[a] = fn
 	}
-	cfg.Panels = append(cfg.Panels, f.commit, f.commits)
+	cfg.Panels = append(cfg.Panels, f.commit, f.commits, f.bases)
 }
 
 // workbench returns the app's Workbench, which every real Host is.

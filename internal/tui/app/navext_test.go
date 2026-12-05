@@ -178,7 +178,7 @@ func TestHelpIncludesLaterContexts(t *testing.T) {
 	keys.Register(keymap.Binding{Keys: []string{"y"}, Action: "y.do", Context: "titled", Help: "do the titled thing"})
 	keys.SetTitle("titled", "A Titled Section")
 	h := newHarness(t, fixture(), Config{Keys: keys})
-	h.start(100, 60)
+	h.start(100, 90)
 	h.key("?")
 	h.must("extra")
 	h.must("do the extra thing")

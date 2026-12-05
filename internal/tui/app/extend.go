@@ -61,4 +61,14 @@ type Config struct {
 	// engine's change stream only fires when the file list changes. Zero uses
 	// the default; negative disables polling.
 	PollInterval time.Duration
+	// Graph, when set, shows the branch graph panel in the lower half of the
+	// file list pane. It follows the engine (local workspace or pull request).
+	Graph engine.CommitSource
+	// RefreshInterval is how often the graph and a refreshable file view are
+	// re-read. Zero uses the default; negative disables the timer, leaving
+	// the reads that follow changes on the engine's change stream.
+	RefreshInterval time.Duration
+	// OpenCommit opens a commit chosen in the graph: its files and diffs in
+	// the file list. The git feature installs it.
+	OpenCommit func(h Host, c engine.Commit) tea.Cmd
 }

@@ -49,9 +49,10 @@ type (
 type divider int
 
 const (
-	noDivider   divider = iota
-	listDivider         // between the file list and the diff
-	colDivider          // between the old and new columns
+	noDivider    divider = iota
+	listDivider          // between the file list and the diff
+	colDivider           // between the old and new columns
+	graphDivider         // between the file list and the branch graph
 )
 
 // loaded is a file's diff prepared for display.
@@ -119,6 +120,7 @@ type Model struct {
 	noticeSeq int
 
 	navState
+	graphState
 }
 
 // New builds the model for cfg.
@@ -143,6 +145,10 @@ func New(cfg Config) *Model {
 		m.panels[p.ID()] = p
 	}
 	m.ctx, m.cancel = context.WithCancel(context.Background())
+	if m.cfg.RefreshInterval == 0 {
+		m.cfg.RefreshInterval = defaultRefresh
+	}
+	m.gCursor = -1
 	m.lay = computeLayout(0, 0)
 	return m
 }
@@ -155,6 +161,12 @@ func (m *Model) Init() tea.Cmd {
 	cmds := []tea.Cmd{m.loadMeta(), m.subscribe()}
 	if m.cfg.PollInterval > 0 {
 		cmds = append(cmds, m.tick())
+	}
+	if m.cfg.Graph != nil {
+		cmds = append(cmds, m.kickGraph())
+	}
+	if m.cfg.RefreshInterval > 0 && m.cfg.Graph != nil {
+		cmds = append(cmds, m.refreshTick())
 	}
 	return tea.Batch(cmds...)
 }
@@ -261,14 +273,20 @@ func (m *Model) update(msg tea.Msg) tea.Cmd {
 		m.stream = msg
 		return waitSnapshot(msg)
 	case snapMsg:
-		return tea.Batch(m.applySnapshot(engine.Snapshot(msg)), m.refreshMeta())
+		return tea.Batch(m.applySnapshot(engine.Snapshot(msg)), m.refreshMeta(), m.kickGraph())
 	case streamMsg:
 		if msg.Err != nil {
 			m.err = msg.Err.Error()
 			return waitSnapshot(m.stream)
 		}
 		m.err = ""
-		return tea.Batch(m.applySnapshot(msg.Snapshot), m.refreshMeta(), waitSnapshot(m.stream))
+		return tea.Batch(m.applySnapshot(msg.Snapshot), m.refreshMeta(), m.kickGraph(), waitSnapshot(m.stream))
+	case graphMsg:
+		return m.applyGraph(msg)
+	case viewMsg:
+		return m.applyView(msg)
+	case refreshTickMsg:
+		return tea.Batch(m.kickGraph(), m.refreshView(), m.refreshTick())
 	case diffMsg:
 		m.applyDiff(msg)
 	case NoticeMsg:

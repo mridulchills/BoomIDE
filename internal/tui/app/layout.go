@@ -17,6 +17,9 @@ type sizes struct {
 	listW  int  // file list width in cells; 0 is the default width
 	hidden bool // the file list is hidden
 	split  int  // old column's share of the diff pane in permille; 0 is half
+
+	graphH      int  // branch graph panel height in rows with its title; 0 is half the pane
+	graphHidden bool // the branch graph panel is hidden
 }
 
 // layout is the screen geometry: a header row, a body of file list and diff
@@ -25,6 +28,11 @@ type layout struct {
 	w, h int
 
 	bodyTop, bodyH int
+
+	// The file list pane is split: the file list on top (listH rows) and, when
+	// there is room, the branch graph below it (graphH rows, the first of them
+	// its title). graphH is 0 without a graph.
+	listH, graphTop, graphH int
 
 	listW int // file list width, 0 when hidden
 	diffX int // x of the diff pane
@@ -40,6 +48,7 @@ func computeLayout(w, h int) layout { return layoutFor(w, h, sizes{}) }
 // layoutFor computes the geometry for a window and the reviewer's sizes.
 func layoutFor(w, h int, sz sizes) layout {
 	l := layout{w: w, h: h, bodyTop: 1, bodyH: max(h-2, 0)}
+	l.listH = l.bodyH
 	sep := 1
 	switch {
 	case sz.hidden:
@@ -58,6 +67,47 @@ func layoutFor(w, h int, sz sizes) layout {
 	l.diffTop = l.bodyTop + 1
 	l.diffH = max(l.bodyH-1, 0)
 	return l
+}
+
+// Smallest heights of the two halves of the file list pane.
+const (
+	minFilesH = 4 // file list rows
+	minGraphH = 6 // graph rows including its title
+)
+
+// withGraph splits the file list pane to make room for the branch graph panel.
+// h is the reviewer's chosen height of the panel (0 is half the pane). The
+// panel is left out when the list is hidden or the pane cannot hold both
+// halves at their minimum.
+func (l layout) withGraph(h int) layout {
+	if !l.hasList() || l.bodyH < minFilesH+minGraphH {
+		return l
+	}
+	if h <= 0 {
+		h = l.bodyH / 2
+	}
+	h = min(max(h, minGraphH), l.bodyH-minFilesH)
+	l.graphH = h
+	l.listH = l.bodyH - h
+	l.graphTop = l.bodyTop + l.listH
+	return l
+}
+
+// hasGraph reports whether the branch graph panel is on screen.
+func (l layout) hasGraph() bool { return l.graphH > 0 }
+
+// graphRows is the commit rows of the panel, below its title.
+func (l layout) graphRows() int { return max(l.graphH-1, 0) }
+
+// inGraph reports whether a screen position is over the graph's rows.
+func (l layout) inGraph(x, y int) bool {
+	return l.hasGraph() && x >= 0 && x < l.listW && y > l.graphTop && y < l.graphTop+l.graphH
+}
+
+// onGraphDivider reports whether a position is on the graph's title row, the
+// line between the file list and the graph.
+func (l layout) onGraphDivider(x, y int) bool {
+	return l.hasGraph() && x >= 0 && x < l.listW && y == l.graphTop
 }
 
 // leftWidth is the old column's width in a side-by-side pane of the given
@@ -84,7 +134,7 @@ func (l layout) hasList() bool { return l.listW > 0 }
 
 // inList reports whether a screen position is over the file list.
 func (l layout) inList(x, y int) bool {
-	return x >= 0 && x < l.listW && y >= l.bodyTop && y < l.bodyTop+l.bodyH
+	return x >= 0 && x < l.listW && y >= l.bodyTop && y < l.bodyTop+l.listH
 }
 
 // onListDivider reports whether a screen position is on the line between the
