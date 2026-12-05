@@ -39,13 +39,15 @@ over BoomIDE's existing JSON API:
 Every state-changing call is a JSON `POST` carrying the engine's own address in
 its `Origin` header, which is what the engine's `localPost` check requires.
 The git `/api/tui/*` endpoints are the only engine additions for git. The
-read-only ones (branch, graph, bases, per-side diff) live in `tui_api.go`, because no existing endpoint gave a
-per-side index diff or a merge-base comparison. The commit two live in
+per-side diff, branch, graph and bases endpoints live in `tui_api.go`, because
+no existing endpoint gave a per-side index diff, a merge-base comparison or a
+base branch choice; all are read-only except the bases `POST`, which changes
+only the session's in-memory base choice. The commit two live in
 `tui_commit.go` and reuse the browser's commit and prompt code, but they never
 stage: the browser's `/api/git/commit` and `/api/git/commit-message` run
 `git add -A` when the index is empty, and the TUI's file list can lag the
 index, so `px0 tui` commits only what the reviewer staged. Like
-`/api/tui/pr/list` below, `serveTUIEngine` registers all four only on the
+`/api/tui/pr/list` below, `serveTUIEngine` registers them all only on the
 terminal UI's own engine, so `server.go` is unchanged.
 | Fuzzy file names (file finder) | `/api/find` |
 | Workspace text and regex search | `/api/search` |
@@ -77,7 +79,7 @@ Each package has a small surface and tests plus a benchmark (`make verify`).
 
 | Package | Responsibility |
 | :--- | :--- |
-| `internal/tui/engine` | The `Client` interface (`Meta`, `Changes`, `Diff`, `Subscribe`), the plain data it returns, the HTTP implementation, and `Fake` for tests. `Switch` is a `Client` whose engine can be swapped. `PRAPI` (`pr*.go`) is the separate pull request interface. The separate `Git` interface (`git.go`, `git_http.go`, `git_fake.go`) holds every git action. The only package that knows about HTTP. |
+| `internal/tui/engine` | The `Client` interface (`Meta`, `Changes`, `Diff`, `Subscribe`), the plain data it returns, the HTTP implementation, and `Fake` for tests. `Switch` is a `Client` whose engine can be swapped. `PRAPI` (`pr*.go`) is the separate pull request interface. The separate `Git` interface (`git.go`, `git_http.go`, `git_fake.go`) holds every git action. `CommitSource` (`graph.go`) reads the branch graph, its commits and its bases; `Switch` forwards it to the current engine. The only package that knows about HTTP. |
 | `internal/tui/engine` | The `Client` interface (`Meta`, `Changes`, `Diff`, `Subscribe`), the plain data it returns, the HTTP implementation, and `Fake` for tests. `Switch` is a `Client` whose engine can be swapped. `PRAPI` (`pr*.go`) is the separate pull request interface. Navigation has its own small `Navigator` interface (`Find`, `Search`, `File`) in `nav*.go`, with its own HTTP implementation and `NavFake`. The only package that knows about HTTP. |
 | `internal/tui/diffmodel` | Pure data: aligns a file's rows into side-by-side pairs and a unified list, with word-level spans for the intra-line highlight. |
 | `internal/tui/theme` | Catppuccin Mocha palette and the diff tints derived from it (line wash, stronger word emphasis, selection, hunk header). |
@@ -353,9 +355,9 @@ Later features add to the UI without editing core views:
   commit and branch views reuse the diff view) and `Reload`.
 - **Callback.** An async command returns `app.Callback(func(Host) tea.Cmd)`
   to apply its result on the app's own goroutine.
-- **Engine.** Everything the UI reads comes through `engine.Client` and every
-  git action through `engine.Git`, so a different backend (or a fake) is a
-  drop-in.
+- **Engine.** Everything the UI reads comes through `engine.Client`, every
+  git action through `engine.Git` and the branch graph through
+  `engine.CommitSource`, so a different backend (or a fake) is a drop-in.
 - **Engine.** Everything the UI reads comes through `engine.Client`, so a
   different backend (or a fake) is a drop-in. Features that need more add their
   own small interface beside it (navigation: `engine.Navigator`).
