@@ -61,6 +61,7 @@ func runTUI(args []string) {
 	})
 	cfg := app.Config{
 		Engine: sw,
+		Graph:  sw, // the branch graph follows the engine: local workspace or pull request
 		Sink:   herdr.NewSink(herdr.NewCLI(herdr.ExecRunner(herdrBin(os.Getenv)), herdr.UnixSocket(os.Getenv("HERDR_SOCKET_PATH"))), origin),
 	}
 	installTUIFeatures(&cfg, local, reviewer)

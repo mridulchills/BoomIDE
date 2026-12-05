@@ -32,18 +32,22 @@ over BoomIDE's existing JSON API:
 | AI commit message (an agent job, polled) and the commit, both refused with 409 when nothing is staged | `/api/tui/commit-message` (new) + `/api/agent/job`, `/api/tui/commit` (new) |
 | Push (never forced) and pull (fast-forward only) | `/api/git/push`, `/api/git/pull` |
 | Commits ahead of the tracking branch, a commit's files, its details, one file's diff in it | `/api/unpushed`, `/api/commitfiles`, `/api/commitdetail`, `/api/diff?ref=<sha>` |
-| The current branch against the default branch | `/api/tui/branch` (new, read-only), then `/api/diff?base=<merge-base>&ref=<head>` per file |
+| The current branch against its base branch | `/api/tui/branch` (new, read-only), then `/api/diff?base=<merge-base>&ref=<head>` per file |
+| The branch graph: commits since the merge-base, base, ahead/behind against base and upstream | `/api/tui/graph` (new, read-only) |
+| The branches that can be the base, and choosing one | `/api/tui/bases` (new; `GET` lists, `POST {"base": ref}` chooses, `""` resets) |
 
 Every state-changing call is a JSON `POST` carrying the engine's own address in
 its `Origin` header, which is what the engine's `localPost` check requires.
-The four git `/api/tui/*` endpoints are the only engine additions for git. The
-read-only two live in `tui_api.go`, because no existing endpoint gave a
-per-side index diff or a merge-base comparison. The commit two live in
+The git `/api/tui/*` endpoints are the only engine additions for git. The
+per-side diff, branch, graph and bases endpoints live in `tui_api.go`, because
+no existing endpoint gave a per-side index diff, a merge-base comparison or a
+base branch choice; all are read-only except the bases `POST`, which changes
+only the session's in-memory base choice. The commit two live in
 `tui_commit.go` and reuse the browser's commit and prompt code, but they never
 stage: the browser's `/api/git/commit` and `/api/git/commit-message` run
 `git add -A` when the index is empty, and the TUI's file list can lag the
 index, so `px0 tui` commits only what the reviewer staged. Like
-`/api/tui/pr/list` below, `serveTUIEngine` registers all four only on the
+`/api/tui/pr/list` below, `serveTUIEngine` registers them all only on the
 terminal UI's own engine, so `server.go` is unchanged.
 | Fuzzy file names (file finder) | `/api/find` |
 | Workspace text and regex search | `/api/search` |
@@ -75,13 +79,14 @@ Each package has a small surface and tests plus a benchmark (`make verify`).
 
 | Package | Responsibility |
 | :--- | :--- |
-| `internal/tui/engine` | The `Client` interface (`Meta`, `Changes`, `Diff`, `Subscribe`), the plain data it returns, the HTTP implementation, and `Fake` for tests. `Switch` is a `Client` whose engine can be swapped. `PRAPI` (`pr*.go`) is the separate pull request interface. The separate `Git` interface (`git.go`, `git_http.go`, `git_fake.go`) holds every git action. The only package that knows about HTTP. |
+| `internal/tui/engine` | The `Client` interface (`Meta`, `Changes`, `Diff`, `Subscribe`), the plain data it returns, the HTTP implementation, and `Fake` for tests. `Switch` is a `Client` whose engine can be swapped. `PRAPI` (`pr*.go`) is the separate pull request interface. The separate `Git` interface (`git.go`, `git_http.go`, `git_fake.go`) holds every git action. `CommitSource` (`graph.go`) reads the branch graph, its commits and its bases; `Switch` forwards it to the current engine. The only package that knows about HTTP. |
 | `internal/tui/engine` | The `Client` interface (`Meta`, `Changes`, `Diff`, `Subscribe`), the plain data it returns, the HTTP implementation, and `Fake` for tests. `Switch` is a `Client` whose engine can be swapped. `PRAPI` (`pr*.go`) is the separate pull request interface. Navigation has its own small `Navigator` interface (`Find`, `Search`, `File`) in `nav*.go`, with its own HTTP implementation and `NavFake`. The only package that knows about HTTP. |
 | `internal/tui/diffmodel` | Pure data: aligns a file's rows into side-by-side pairs and a unified list, with word-level spans for the intra-line highlight. |
 | `internal/tui/theme` | Catppuccin Mocha palette and the diff tints derived from it (line wash, stronger word emphasis, selection, hunk header). |
 | `internal/tui/keymap` | Central data-driven key table: contexts, actions, bindings, canonical key names (`cmd` is `super`), and help generation. |
 | `internal/tui/selection` | The `Selection` value (path, side, line range, text) and the `Sink` interface (`Send(selection, comment)`) with a no-op default. |
 | `internal/tui/diffview` | Draws a `diffmodel.Model` into exactly-sized rows for the viewport only, maps screen positions to rows/sides, and extracts a `Selection`. |
+| `internal/tui/branchgraph` | Pure, like `filelist`: turns an `engine.Graph` into the branch graph panel's rows (summary, upstream, commit nodes, merge-base, incoming count), moves the commit cursor, scrolls, and hit-tests clicks. |
 | `internal/tui/filelist` | The same for the file panel: grouping, cursor movement, scrolling, hit testing. |
 | `internal/tui/hunkpatch` | Pure: builds the patch text for a whole hunk or for only the selected changed lines, for staging or unstaging. |
 | `internal/tui/textedit` | A small multi-line text buffer with a cursor, used for the commit message. |
@@ -139,14 +144,22 @@ Each package has a small surface and tests plus a benchmark (`make verify`).
   - `L` in the file list lists the commits the branch is ahead of its
     upstream. `⏎` on one opens its files in the normal file list, each with
     the diff that commit made. `l` keeps its usual meaning.
-  - `B` lists the files the branch changes against the default branch
-    (`origin/HEAD`, else `origin/main`, `origin/master`, `main`, `master`) from
-    their merge-base, committed changes only.
+  - `B` lists the files the branch changes against its base branch (the branch
+    it was most likely cut from, see "Branch graph and live refresh"; `main`
+    is not assumed) from their merge-base, committed changes only.
   - `esc` in the file list leaves a commit or branch view for your changes.
+  - `b` lists the branches the current branch could be based on; `⏎` makes the
+    highlighted one the base (the graph and `B` switch at once), `a` goes back
+    to the automatic choice. The choice is kept for the session, per
+    repository and branch. It is refused in a pull request review, where the
+    base is the pull request's.
+  - The branch graph (below) and the open `B` and `L` views refresh on their
+    own; see "Live refresh".
   - Every failure shows in the footer; none ends the session.
   Sideways scrolling and sizes (see below): shift+left/right scroll the focused
   pane, `0` returns to column 0, `<`/`>` resize the file list, `-`/`=` (or `+`)
-  move the old/new divider, `ctrl+b` hides or shows the file list.
+  move the old/new divider, `ctrl+b` hides or shows the file list, `ctrl+g` the
+  branch graph under it.
 - **Code navigation** (`internal/tui/nav`). Keys: `cmd+p` finder, `cmd+shift+f`
   search, `o` view the current file, `e` edit it.
   - *File finder.* A query box over live fuzzy results from `/api/find`.
@@ -186,6 +199,95 @@ Each package has a small surface and tests plus a benchmark (`make verify`).
 - **Kitty keyboard protocol.** The view requests keyboard enhancements, so
   terminals that report them (Ghostty) deliver Cmd chords as `super+<key>`;
   other terminals keep working with single keys.
+
+### Branch graph and live refresh
+
+The file list pane is split: changed files on top, the **branch graph** below
+(`internal/tui/branchgraph`, drawn by `app/graph.go`). It shows what VS Code's
+Source Control graph shows for one branch:
+
+```
+ ⎇ Branch graph
+ feat/x → origin/dev ↑3 ↓2        branch, base, commits ahead and behind the base
+   upstream origin/feat/x ↑1       the upstream, when one exists (✓ when level)
+ ● a1b2c3d HEAD  fix the thing  2h  bob     ● not on the upstream yet
+ ○ 9d8c7b6 add the thing        3h  bob     ○ pushed, ◎ a merge commit
+ ◆ origin/dev  merge-base 4e5f6a7           where the branch meets the base
+   ↓ 2 new commits on origin/dev            incoming base commits, as a count
+```
+
+- **The base** is not assumed to be `main`. On the default branch itself the
+  default branch is the base. Otherwise the engine takes the branch the
+  current branch was created from, as its reflog's creation record
+  (`branch: Created from <ref>`) names it, when that branch still exists. A
+  branch cut with no start point (`git checkout -b x`, `git switch -c x`) is
+  recorded as created from `HEAD`; then the engine reads the `checkout: moving
+  from <X> to x` entry HEAD's reflog wrote at that moment and takes `<X>`. When
+  that branch is a local one with a remote twin (`main` and `origin/main`), the
+  one with fewer commits ahead wins, so a stale local `main` does not claim
+  commits the branch got by rebasing onto, or merging, `origin/main`.
+  Failing that it ranks a short list of candidates: `origin/HEAD`'s target and
+  the local and remote branches named `main`, `master`, `dev`, `develop`,
+  `staging` or `trunk` that exist. A candidate that contains HEAD (the branch
+  was merged into it), or whose merge-base with HEAD is one of the commits made
+  on the branch (per its reflog; a branch cut from this one), only counts when
+  no other is left. Among the rest the fewest commits ahead wins; ties go to
+  `origin/HEAD`, then that name order. The branch's own refs are never
+  candidates. Ranking runs one at a time with a 10-second limit on its git
+  calls, and the last ranking is reused while the candidates have not moved and
+  HEAD has only moved forward (the agent committing), so polling costs a few
+  `rev-parse`-sized calls. `B` uses the same base.
+  The reflog is all the engine knows, so the pick can be wrong: only commits
+  made on the branch with `git commit` count as its own, not ones that arrived
+  by pull, rebase or cherry-pick, so a branch cut from such a commit is not
+  recognised as a child; and a branch created elsewhere (another worktree, a
+  clone) or whose reflog expired falls back to the ranking. `b` overrides a
+  wrong pick (above); it lists the same candidates, best first.
+  In a pull request review the graph is the pull request's head against its
+  base branch, the "upstream" is the head GitHub holds, so commits you added on
+  top show as not pushed, and the base cannot be changed.
+- **No upstream** is fine: the upstream line and the pushed/unpushed marks are
+  left out. A branch with nothing ahead says so; no base branch, no
+  commits, or a directory outside git shows the reason in the panel.
+- **Selecting.** `tab` moves focus files → graph → diff. In the graph `j`/`k`,
+  `g`/`G`, `pgup`/`pgdn` move; `⏎` (or a click on a commit) opens the commit's
+  files with its diff, the same view `L` gives, and `esc` returns to your
+  changes. In a pull request review the commit is read from the pull request's
+  checkout, not the local repository (`engine.CommitSource` follows the
+  `Switch`, while the git actions always act on the local one). A long commit
+  list is cut at 100 commits; the rest is counted ("… N more").
+- **Size.** `ctrl+g` hides or shows the panel. The panel is half of the pane by
+  default, at least 6 rows (title included) with at least 4 rows left for the
+  files; in a window too short for both it is left out. Drag its title row to
+  resize it. The width keys and the width divider work as before, and the
+  panel goes away with the file list (`ctrl+b`).
+
+**Live refresh.** The change stream fires when the file list changes, and a
+commit does empty part of it, but a pull, a push, a checkout, or a commit
+that changes no listed file moves HEAD without it. So three things re-read git
+state without a key press:
+
+- *The graph* reads when a snapshot arrives on the change stream and every 2
+  seconds (`Config.RefreshInterval`), but only while the panel is on screen:
+  hidden with `ctrl+g` or `ctrl+b`, or left out of a short window, it is not
+  read until it shows again. It reads the engine's `/api/tui/graph`
+  (a few `rev-parse`s and one bounded `git log`); a read is skipped while one is
+  in flight, and a change that arrives meanwhile makes it read once more when
+  that one ends. The panel redraws only when the graph differs. The cursor
+  stays on the same commit by hash; it follows the newest commit until you move
+  it; if the commit is gone (a rebase) it stays at the same position. A failed
+  read keeps the graph shown. If the engine behind a `Switch` cannot draw a
+  graph, the panel is cleared rather than keep showing the previous engine's.
+- *The `B` view* is a `FileView` with a `Rev` and a `Refresh`. On the same timer
+  the app calls `Refresh`; when the files or `Rev` changed it replaces the list
+  and keeps the open file selected while it is still listed (nearest file
+  otherwise), re-reading its diff. A failed or unavailable read keeps the view;
+  leaving the view stops refreshing it. Commit views are fixed points and do
+  not refresh.
+- *The `L` panel* starts its own timer (`unpushedTick`, numbered per opening so
+  an earlier opening's timer stops) and swaps in the re-read list keeping the
+  cursor on the same commit; when everything has been pushed it closes and says
+  so.
 
 ### Sizes and sideways scrolling
 
@@ -253,9 +355,9 @@ Later features add to the UI without editing core views:
   commit and branch views reuse the diff view) and `Reload`.
 - **Callback.** An async command returns `app.Callback(func(Host) tea.Cmd)`
   to apply its result on the app's own goroutine.
-- **Engine.** Everything the UI reads comes through `engine.Client` and every
-  git action through `engine.Git`, so a different backend (or a fake) is a
-  drop-in.
+- **Engine.** Everything the UI reads comes through `engine.Client`, every
+  git action through `engine.Git` and the branch graph through
+  `engine.CommitSource`, so a different backend (or a fake) is a drop-in.
 - **Engine.** Everything the UI reads comes through `engine.Client`, so a
   different backend (or a fake) is a drop-in. Features that need more add their
   own small interface beside it (navigation: `engine.Navigator`).

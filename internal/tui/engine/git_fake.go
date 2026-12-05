@@ -29,6 +29,8 @@ type GitFake struct {
 	Diffs        map[string]FileDiff // by sha+"\x00"+path; BranchDiffs by path
 	BranchInfo   Branch
 	BranchDiffs  map[string]FileDiff
+	GraphInfo    Graph // returned by Graph
+	BasesInfo    Bases // returned by Bases
 	// Block, when set, makes the named op wait for the channel to close, so
 	// tests can observe the in-flight state.
 	Block map[string]chan struct{}
@@ -103,6 +105,8 @@ func (f *GitFake) Unpushed(ctx context.Context) (Unpushed, error) {
 	if err := f.do(ctx, Call{Op: "unpushed"}); err != nil {
 		return Unpushed{}, err
 	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	return f.UnpushedList, nil
 }
 
@@ -139,6 +143,8 @@ func (f *GitFake) Branch(ctx context.Context) (Branch, error) {
 	if err := f.do(ctx, Call{Op: "branch"}); err != nil {
 		return Branch{}, err
 	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	return f.BranchInfo, nil
 }
 
@@ -154,4 +160,60 @@ func (f *GitFake) BranchDiff(ctx context.Context, _ Branch, path string) (FileDi
 	return d, nil
 }
 
-var _ Git = (*GitFake)(nil)
+// Graph implements CommitSource.
+func (f *GitFake) Graph(ctx context.Context) (Graph, error) {
+	if err := f.do(ctx, Call{Op: "graph"}); err != nil {
+		return Graph{}, err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.GraphInfo, nil
+}
+
+// Bases implements CommitSource.
+func (f *GitFake) Bases(ctx context.Context) (Bases, error) {
+	if err := f.do(ctx, Call{Op: "bases"}); err != nil {
+		return Bases{}, err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.BasesInfo, nil
+}
+
+// SetBase implements CommitSource; it records the call and, like the engine,
+// makes ref the base Bases reports.
+func (f *GitFake) SetBase(ctx context.Context, ref string) error {
+	if err := f.do(ctx, Call{Op: "setbase", Text: ref}); err != nil {
+		return err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.BasesInfo.Current, f.BasesInfo.Chosen = ref, ref != ""
+	return nil
+}
+
+// SetGraph replaces the graph later Graph calls return.
+func (f *GitFake) SetGraph(g Graph) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.GraphInfo = g
+}
+
+// SetBranch replaces the branch comparison later Branch calls return.
+func (f *GitFake) SetBranch(b Branch) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.BranchInfo = b
+}
+
+// SetUnpushed replaces the list later Unpushed calls return.
+func (f *GitFake) SetUnpushed(u Unpushed) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.UnpushedList = u
+}
+
+var (
+	_ Git          = (*GitFake)(nil)
+	_ CommitSource = (*GitFake)(nil)
+)

@@ -55,13 +55,13 @@ type CommitFile struct {
 	Binary bool
 }
 
-// Branch is the current branch measured against the repository's default
-// branch from their merge-base.
+// Branch is the current branch measured against its base branch from their
+// merge-base.
 type Branch struct {
 	Available bool   // false when there is nothing to compare with; see Reason
 	Reason    string // why not available
 	Name      string // current branch
-	Base      string // the default branch ref compared with, e.g. "origin/main"
+	Base      string // the base branch ref compared with, e.g. "origin/dev"
 	MergeBase string // full SHA
 	Head      string // full SHA
 	Files     []CommitFile
@@ -97,7 +97,7 @@ type Git interface {
 	CommitInfo(ctx context.Context, sha string) (CommitInfo, error)
 	CommitDiff(ctx context.Context, sha, path string) (FileDiff, error)
 
-	// Branch compares the current branch with the default branch; BranchDiff
+	// Branch compares the current branch with its base branch; BranchDiff
 	// reads one file's diff between the merge-base and HEAD.
 	Branch(ctx context.Context) (Branch, error)
 	BranchDiff(ctx context.Context, b Branch, path string) (FileDiff, error)

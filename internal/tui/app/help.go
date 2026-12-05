@@ -42,11 +42,12 @@ var sectionTitle = map[keymap.Context]string{
 	keymap.Global: "Anywhere",
 	keymap.Files:  "File list",
 	keymap.Diff:   "Diff",
+	keymap.Graph:  "Branch graph",
 }
 
 func (p *helpPanel) View(width, height int, th theme.Theme) []string {
 	var lines []string
-	order := []keymap.Context{keymap.Global, keymap.Files, keymap.Diff}
+	order := []keymap.Context{keymap.Global, keymap.Files, keymap.Graph, keymap.Diff}
 	for _, c := range p.keys.Contexts() {
 		if c != keymap.Overlay && !slices.Contains(order, c) {
 			order = append(order, c) // contexts that later features registered

@@ -1,13 +1,22 @@
 package main
 
 import (
+	"context"
+	"encoding/json"
+	"fmt"
 	"net/http"
+	"os/exec"
+	"slices"
+	"sort"
+	"strconv"
 	"strings"
+	"sync"
+	"time"
 
 	"px0/internal/render"
 )
 
-// This file holds the two read-only endpoints `px0 tui` needs that the browser
+// This file holds the four read-only endpoints (and the base choice) `px0 tui` needs that the browser
 // UI's API does not already offer; tui_commit.go holds its two commit
 // endpoints. Everything else the terminal UI does (stage, push, pull, unpushed
 // commits, per-commit files and diffs) goes through the existing endpoints.
@@ -17,6 +26,8 @@ func (s *Server) registerTUIRoutes() {
 	s.mux.HandleFunc(s.routePath("/api/tui/pr/list"), s.handleTUIPRList)
 	s.mux.HandleFunc(s.routePath("/api/tui/diff"), s.handleTUIDiff)
 	s.mux.HandleFunc(s.routePath("/api/tui/branch"), s.handleTUIBranch)
+	s.mux.HandleFunc(s.routePath("/api/tui/graph"), s.handleTUIGraph)
+	s.mux.HandleFunc(s.routePath("/api/tui/bases"), s.handleTUIBases)
 	s.mux.HandleFunc(s.routePath("/api/tui/commit"), s.handleTUICommit)
 	s.mux.HandleFunc(s.routePath("/api/tui/commit-message"), s.handleTUICommitMessage)
 }
@@ -81,10 +92,10 @@ func gitDiffIndexSide(root, relpath string, cached bool) string {
 	return string(out)
 }
 
-// handleTUIBranch describes the current branch against the repository's
-// default branch: the merge-base, HEAD, and the files changed between them.
+// handleTUIBranch describes the current branch against its base branch
+// (tuiBaseRef): the merge-base, HEAD, and the files changed between them.
 // A file's own diff is then read with /api/diff?base=<mergeBase>&ref=<head>.
-// available is false (200) when there is no default branch to compare with.
+// available is false (200) when there is no base branch to compare with.
 func (s *Server) handleTUIBranch(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		fail(w, http.StatusMethodNotAllowed, "method not allowed")
@@ -98,9 +109,9 @@ func (s *Server) handleTUIBranch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	resp["branch"] = gitCurrentBranch(root)
-	base := gitDefaultBranchRef(root)
+	base := tuiBaseRef(root)
 	if base == "" {
-		resp["reason"] = "no default branch (main or master) found"
+		resp["reason"] = "no base branch found"
 		writeJSON(w, resp)
 		return
 	}
@@ -123,10 +134,11 @@ func (s *Server) handleTUIBranch(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, resp)
 }
 
-// gitDefaultBranchRef names the ref the current branch is compared with: the
-// remote default branch (origin/HEAD) when known, else origin/main,
-// origin/master, main or master, whichever exists. "" when none does. The
-// remote-tracking ref is preferred because a local main is often stale.
+// gitDefaultBranchRef names the repository's default branch, which is the
+// base of that branch itself: the remote default branch (origin/HEAD) when
+// known, else origin/main, origin/master, main or master, whichever exists. ""
+// when none does. The remote-tracking ref is preferred because a local main is
+// often stale.
 func gitDefaultBranchRef(root string) string {
 	if out, err := gitCmd(root, "symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD").Output(); err == nil {
 		if ref := strings.TrimSpace(string(out)); ref != "" && gitRevParse(root, ref) != "" {
@@ -149,4 +161,490 @@ func gitRevParse(root, rev string) string {
 		return ""
 	}
 	return strings.TrimSpace(string(out))
+}
+
+// graphCommit is one commit of the branch graph.
+type graphCommit struct {
+	Hash     string `json:"hash"`
+	Short    string `json:"short"`
+	Subject  string `json:"subject"`
+	Author   string `json:"author"`
+	Date     string `json:"date"`
+	Merge    bool   `json:"merge"`
+	Unpushed bool   `json:"unpushed"`
+}
+
+// graphSpec says what a branch graph compares: the checked-out HEAD against
+// base, and, when upstream is set, against that ref too.
+type graphSpec struct {
+	name          string // branch name shown; "HEAD" when detached
+	base          string // label of the base
+	baseRev       string // what git resolves for the base
+	upstream      string // label of the upstream; "" when none
+	upstreamRev   string // what git resolves for the upstream
+	limit         int
+	forceMergeSHA string // merge-base to use instead of computing one, when set
+}
+
+// handleTUIGraph describes the checked-out branch as a graph against its base:
+// the commits since the merge-base (newest first), how far the branch and the
+// base have moved apart, and where the branch stands against its upstream. The
+// terminal UI polls it, so it only reads refs and one bounded log.
+//
+// In a pull request review the branch is the pull request's head, the base is
+// its base branch, and the "upstream" is the head the forge holds, so the
+// commits you added on top of the PR show as unpushed.
+func (s *Server) handleTUIGraph(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		fail(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+	root := s.ix.Root()
+	limit := 100
+	if n, err := strconv.Atoi(r.URL.Query().Get("limit")); err == nil && n > 0 && n <= 200 {
+		limit = n
+	}
+	if !gitAvailable(root) {
+		writeJSON(w, graphUnavailable("", "not a git repository"))
+		return
+	}
+	spec := graphSpec{name: gitCurrentBranch(root), limit: limit}
+	if s.pr != nil {
+		s.pr.mu.Lock()
+		num, baseRef, headRef, mb, remote := s.pr.meta.Number, s.pr.meta.BaseRef, s.pr.meta.HeadRef, s.pr.diffBase, s.pr.remoteHead()
+		srcRepo, srcRemote := s.pr.srcRepo, s.pr.srcRemote
+		s.pr.mu.Unlock()
+		spec.name = headRef
+		spec.base, spec.baseRev = baseRef, prBaseRef(num)
+		if gitRevParse(root, spec.baseRev) == "" && srcRepo != "" && srcRemote != "" {
+			spec.baseRev = srcRemote + "/" + baseRef
+		}
+		if mb != "" && mb != "HEAD" {
+			spec.forceMergeSHA = mb
+		}
+		if remote != "" {
+			spec.upstream = fmt.Sprintf("PR #%d head", num)
+			spec.upstreamRev = remote
+		}
+	} else {
+		spec.baseRev = tuiBaseRef(root)
+		spec.base = spec.baseRev
+		if up := gitUpstreamRef(root); up != "" {
+			spec.upstream, spec.upstreamRev = up, up
+		}
+	}
+	writeJSON(w, gitBranchGraph(root, spec))
+}
+
+func graphUnavailable(branch, reason string) map[string]any {
+	return map[string]any{"available": false, "reason": reason, "branch": branch, "commits": []graphCommit{}}
+}
+
+// gitBranchGraph reads the graph for spec. It is read-only and never fails: a
+// ref that does not resolve makes the graph unavailable with the reason.
+func gitBranchGraph(root string, spec graphSpec) map[string]any {
+	if spec.baseRev == "" {
+		return graphUnavailable(spec.name, "no base branch found")
+	}
+	head := gitRevParse(root, "HEAD")
+	if head == "" {
+		return graphUnavailable(spec.name, "no commits yet")
+	}
+	baseHead := gitRevParse(root, spec.baseRev)
+	if baseHead == "" {
+		return graphUnavailable(spec.name, "cannot resolve "+spec.base)
+	}
+	mergeBase := spec.forceMergeSHA
+	if mergeBase == "" {
+		mergeBase = gitMergeBase(root, spec.baseRev, "HEAD")
+	}
+	if mergeBase == "" {
+		return graphUnavailable(spec.name, "cannot find a common ancestor with "+spec.base)
+	}
+	ahead, behind := gitAheadBehindRef(root, baseHead)
+	commits := gitGraphCommits(root, mergeBase+"..HEAD", spec.limit)
+	resp := map[string]any{
+		"available": true, "branch": spec.name, "head": head,
+		"base": spec.base, "baseHead": baseHead, "mergeBase": mergeBase,
+		"ahead": ahead, "behind": behind, "commits": commits,
+		"more": max(ahead-len(commits), 0),
+	}
+	if spec.upstreamRev != "" {
+		if up := gitRevParse(root, spec.upstreamRev); up != "" {
+			resp["upstream"] = spec.upstream
+			resp["upstreamAhead"], resp["upstreamBehind"] = gitAheadBehindRef(root, up)
+			pushed := gitRevSet(root, up+"..HEAD", spec.limit)
+			for i := range commits {
+				commits[i].Unpushed = pushed[commits[i].Hash]
+			}
+		}
+	}
+	return resp
+}
+
+// gitGraphCommits lists the commits in rng, newest first, at most limit.
+func gitGraphCommits(root, rng string, limit int) []graphCommit {
+	out, err := gitCmd(root, "log", fmt.Sprintf("-n%d", limit),
+		"--format=%H%x1f%h%x1f%s%x1f%an%x1f%cr%x1f%P", rng).Output()
+	commits := []graphCommit{}
+	if err != nil {
+		return commits
+	}
+	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
+		f := strings.Split(line, "\x1f")
+		if len(f) < 6 {
+			continue
+		}
+		commits = append(commits, graphCommit{Hash: f[0], Short: f[1], Subject: f[2], Author: f[3], Date: f[4],
+			Merge: len(strings.Fields(f[5])) > 1})
+	}
+	return commits
+}
+
+// gitRevSet is the set of commits in rng, at most limit of them.
+func gitRevSet(root, rng string, limit int) map[string]bool {
+	set := map[string]bool{}
+	out, err := gitCmd(root, "rev-list", fmt.Sprintf("--max-count=%d", limit), rng).Output()
+	if err != nil {
+		return set
+	}
+	for _, h := range strings.Fields(string(out)) {
+		set[h] = true
+	}
+	return set
+}
+
+// ---- base branch choice ----
+//
+// The branch graph and the B view compare the branch with the base it most
+// likely came from, which is not always main: a branch cut from dev must show
+// dev. The reviewer can override the choice; the override lives for the
+// session, per repository (an engine serves one) and branch.
+
+// baseOption is one branch the current branch could be based on.
+type baseOption struct {
+	Ref    string `json:"ref"`
+	Ahead  int    `json:"ahead"`  // commits HEAD has that Ref does not
+	Behind int    `json:"behind"` // commits Ref has that HEAD does not
+}
+
+// baseNames are the branch names, local or on any remote, that can be a base
+// besides the branch's creation point and origin/HEAD. Their order breaks
+// ties.
+var baseNames = []string{"main", "master", "dev", "develop", "staging", "trunk"}
+
+// baseScanTimeout bounds the git calls of one choice of the base.
+const baseScanTimeout = 10 * time.Second
+
+var tuiBases = struct {
+	sync.Mutex
+	chosen map[string]string // root + NUL + branch -> ref
+	scan   sync.Mutex        // held while ranking, so one ranking runs at a time; guards ranked
+	ranked map[string]baseRank
+}{chosen: map[string]string{}, ranked: map[string]baseRank{}}
+
+// baseRank is the last ranking of one branch's bases. It holds while the
+// candidates stay where they were and HEAD only moves forward, since new
+// commits on the branch do not change which base is best.
+type baseRank struct {
+	head string // HEAD when ranked
+	tips string // the candidates and their tips when ranked
+	opts []baseOption
+}
+
+// baseCandidates is what the base of the current branch is chosen from.
+type baseCandidates struct {
+	created    map[string]bool // the branch it was created from, with its remote twins when it is local
+	own        map[string]bool // the commits made on it, from its reflog
+	remoteHead string          // origin/HEAD's target, "" when unset
+	refs       []string        // every candidate
+	tips       string          // changes when any candidate moves
+}
+
+// baseGit runs git for the base choice, bounded by ctx, and returns its
+// trimmed output.
+func baseGit(ctx context.Context, root string, args ...string) (string, error) {
+	c := gitCmd(root, args...)
+	out, err := exec.CommandContext(ctx, c.Path, c.Args[1:]...).Output()
+	return strings.TrimSpace(string(out)), err
+}
+
+// gitBaseCandidates lists the branches branch cur can be based on: the one
+// it was created from (and that branch's remote twins), origin/HEAD's target,
+// and the local and remote branches named in baseNames, whichever exist. cur
+// and its remote twins are left out.
+func gitBaseCandidates(ctx context.Context, root, cur string) baseCandidates {
+	c := baseCandidates{own: map[string]bool{}, created: map[string]bool{}}
+	created := ""
+	if cur != "" && cur != "HEAD" {
+		if out, err := baseGit(ctx, root, "reflog", "show", "--format=%H %gs", "refs/heads/"+cur, "--"); err == nil && out != "" {
+			lines := strings.Split(out, "\n")
+			for _, l := range lines {
+				if sha, msg, _ := strings.Cut(l, " "); strings.HasPrefix(msg, "commit") {
+					c.own[sha] = true
+				}
+			}
+			at, msg, _ := strings.Cut(lines[len(lines)-1], " ")
+			if from, ok := strings.CutPrefix(msg, "branch: Created from "); ok {
+				if from == "HEAD" {
+					from = gitCheckoutSource(ctx, root, cur, at)
+				}
+				created = strings.TrimPrefix(strings.TrimPrefix(from, "refs/heads/"), "refs/remotes/")
+			}
+		}
+	}
+	if out, err := baseGit(ctx, root, "symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"); err == nil {
+		c.remoteHead = out
+	}
+	args := []string{"for-each-ref", "--sort=refname", "--format=%(objectname) %(refname)"}
+	named := map[string]bool{}
+	for _, n := range baseNames {
+		named[n] = true
+		args = append(args, "refs/heads/"+n, "refs/remotes/*/"+n)
+	}
+	for _, r := range []string{created, c.remoteHead} {
+		if r != "" {
+			args = append(args, "refs/heads/"+r, "refs/remotes/"+r)
+		}
+	}
+	if created != "" {
+		args = append(args, "refs/remotes/*/"+created)
+	}
+	out, err := baseGit(ctx, root, args...)
+	if err != nil {
+		return c
+	}
+	seen := map[string]bool{}
+	createdLocal := false // local branches sort before remote ones
+	var tips strings.Builder
+	for _, line := range strings.Split(out, "\n") {
+		sha, full, ok := strings.Cut(line, " ")
+		if !ok {
+			continue
+		}
+		short, name, remote := "", "", false
+		if s, ok := strings.CutPrefix(full, "refs/heads/"); ok {
+			short, name = s, s
+		} else if s, ok := strings.CutPrefix(full, "refs/remotes/"); ok {
+			_, name, _ = strings.Cut(s, "/")
+			short, remote = s, true
+		}
+		fromCreated := created != "" && (short == created || remote && createdLocal && name == created)
+		if short == "" || seen[short] || !named[name] && short != c.remoteHead && !fromCreated {
+			continue
+		}
+		if cur != "HEAD" && (short == cur || strings.HasSuffix(short, "/"+cur)) {
+			continue
+		}
+		seen[short] = true
+		if fromCreated {
+			c.created[short] = true
+			createdLocal = createdLocal || !remote
+		}
+		tips.WriteString(sha + " " + short + "\n")
+		c.refs = append(c.refs, short)
+	}
+	c.tips = tips.String()
+	return c
+}
+
+// gitCheckoutSource names what HEAD's reflog says HEAD moved from when it
+// moved to branch at commit sha ("checkout: moving from <X> to <branch>"),
+// the earliest such move, which is the one that created the branch. "" when
+// HEAD's reflog has none.
+func gitCheckoutSource(ctx context.Context, root, branch, sha string) string {
+	out, err := baseGit(ctx, root, "reflog", "show", "--format=%H %gs", "--fixed-strings", "--grep-reflog= to "+branch, "HEAD", "--")
+	if err != nil {
+		return ""
+	}
+	from := ""
+	for _, l := range strings.Split(out, "\n") {
+		h, msg, _ := strings.Cut(l, " ")
+		if x, ok := strings.CutPrefix(msg, "checkout: moving from "); ok && h == sha {
+			if src, ok := strings.CutSuffix(x, " to "+branch); ok {
+				from = src
+			}
+		}
+	}
+	return from
+}
+
+// rankBases measures every candidate against HEAD and orders them best first:
+// the branch's creation point, or of it and its remote twins the one with the
+// fewest commits ahead; then the candidates that can be a base before
+// those that contain HEAD or meet it on one of the branch's own commits (a
+// branch cut from this one, or one it was merged into); then the fewest
+// commits ahead, ties going to origin/HEAD, then to baseNames order, remote
+// refs before local ones, and by name. A candidate with no common history, or
+// that git fails to measure, is left out.
+func rankBases(ctx context.Context, root string, c baseCandidates) []baseOption {
+	type ranked struct {
+		baseOption
+		base bool
+	}
+	var rs []ranked
+	for _, ref := range c.refs {
+		counts, err := baseGit(ctx, root, "rev-list", "--left-right", "--count", "HEAD..."+ref, "--")
+		if err != nil {
+			continue
+		}
+		mb, err := baseGit(ctx, root, "merge-base", "HEAD", ref)
+		if err != nil {
+			continue
+		}
+		var a, b int
+		if _, err := fmt.Sscan(counts, &a, &b); err != nil {
+			continue
+		}
+		rs = append(rs, ranked{baseOption{ref, a, b}, (a > 0 || b == 0) && !c.own[mb]})
+	}
+	order := func(ref string) int {
+		if ref == c.remoteHead {
+			return -1
+		}
+		if i := slices.Index(baseNames, ref[strings.LastIndex(ref, "/")+1:]); i >= 0 {
+			return i
+		}
+		return len(baseNames)
+	}
+	sort.SliceStable(rs, func(i, j int) bool {
+		x, y := rs[i], rs[j]
+		xc, yc := c.created[x.Ref], c.created[y.Ref]
+		if xc != yc {
+			return xc
+		}
+		if xc && x.Ahead != y.Ahead {
+			return x.Ahead < y.Ahead
+		}
+		if x.base != y.base {
+			return x.base
+		}
+		if x.Ahead != y.Ahead {
+			return x.Ahead < y.Ahead
+		}
+		if ox, oy := order(x.Ref), order(y.Ref); ox != oy {
+			return ox < oy
+		}
+		if xr, yr := strings.Contains(x.Ref, "/"), strings.Contains(y.Ref, "/"); xr != yr {
+			return xr
+		}
+		return x.Ref < y.Ref
+	})
+	opts := make([]baseOption, len(rs))
+	for i, r := range rs {
+		opts[i] = r.baseOption
+	}
+	return opts
+}
+
+// gitBaseOptions ranks the bases of branch cur, best first (see rankBases).
+// One ranking runs at a time. The last one is reused while its candidates
+// have not moved and HEAD has only moved forward, unless fresh asks for
+// current counts.
+func gitBaseOptions(root, cur string, fresh bool) []baseOption {
+	ctx, cancel := context.WithTimeout(context.Background(), baseScanTimeout)
+	defer cancel()
+	c := gitBaseCandidates(ctx, root, cur)
+	head, err := baseGit(ctx, root, "rev-parse", "--verify", "--quiet", "HEAD^{commit}")
+	if err != nil {
+		return nil
+	}
+	k := root + "\x00" + cur
+	tuiBases.scan.Lock()
+	defer tuiBases.scan.Unlock()
+	if last, ok := tuiBases.ranked[k]; ok && !fresh && last.tips == c.tips {
+		if last.head == head {
+			return last.opts
+		}
+		if _, err := baseGit(ctx, root, "merge-base", "--is-ancestor", last.head, head); err == nil {
+			last.head = head
+			tuiBases.ranked[k] = last
+			return last.opts
+		}
+	}
+	opts := rankBases(ctx, root, c)
+	if ctx.Err() == nil {
+		tuiBases.ranked[k] = baseRank{head, c.tips, opts}
+	}
+	return opts
+}
+
+// tuiBaseRef is the ref the current branch is compared with: the reviewer's
+// choice while it still resolves; on the default branch, the default branch;
+// else the best of gitBaseOptions. "" when there is nothing to compare with.
+func tuiBaseRef(root string) string {
+	cur := gitCurrentBranch(root)
+	tuiBases.Lock()
+	chosen := tuiBases.chosen[root+"\x00"+cur]
+	tuiBases.Unlock()
+	if chosen != "" && gitRevParse(root, chosen) != "" {
+		return chosen
+	}
+	def := gitDefaultBranchRef(root)
+	if def != "" && cur != "HEAD" && (cur == def || strings.HasSuffix(def, "/"+cur)) {
+		return def
+	}
+	if opts := gitBaseOptions(root, cur, false); len(opts) > 0 {
+		return opts[0].Ref
+	}
+	return ""
+}
+
+// handleTUIBases lists the branches the reviewer can pick as the base, with
+// the one in use and whether it was chosen. GET reads; POST {"base": ref}
+// chooses, and an empty ref goes back to the automatic choice.
+func (s *Server) handleTUIBases(w http.ResponseWriter, r *http.Request) {
+	root := s.ix.Root()
+	if s.pr != nil {
+		fail(w, http.StatusConflict, "a pull request's base is fixed by the pull request")
+		return
+	}
+	if !gitAvailable(root) {
+		fail(w, http.StatusBadRequest, "not a git repository")
+		return
+	}
+	cur := gitCurrentBranch(root)
+	k := root + "\x00" + cur
+	if r.Method == http.MethodPost {
+		if !localPost(w, r) {
+			return
+		}
+		var body struct {
+			Base string `json:"base"`
+		}
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&body); err != nil {
+			fail(w, http.StatusBadRequest, "bad request")
+			return
+		}
+		if body.Base != "" {
+			ctx, cancel := context.WithTimeout(r.Context(), baseScanTimeout)
+			defer cancel()
+			if !slices.Contains(gitBaseCandidates(ctx, root, cur).refs, body.Base) {
+				fail(w, http.StatusBadRequest, "not a branch that can be a base: "+body.Base)
+				return
+			}
+		}
+		tuiBases.Lock()
+		if body.Base == "" {
+			delete(tuiBases.chosen, k)
+		} else {
+			tuiBases.chosen[k] = body.Base
+		}
+		tuiBases.Unlock()
+		writeJSON(w, map[string]any{"ok": true})
+		return
+	}
+	if r.Method != http.MethodGet {
+		fail(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+	tuiBases.Lock()
+	chosen := tuiBases.chosen[k]
+	tuiBases.Unlock()
+	opts := gitBaseOptions(root, cur, true)
+	if opts == nil {
+		opts = []baseOption{}
+	}
+	current := tuiBaseRef(root)
+	writeJSON(w, map[string]any{"branch": cur, "current": current, "chosen": chosen != "" && chosen == current, "bases": opts})
 }

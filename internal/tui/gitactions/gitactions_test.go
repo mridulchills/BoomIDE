@@ -587,13 +587,13 @@ func TestInstallPreservesConfigAndRegistersHelp(t *testing.T) {
 	keys := keymap.Default()
 	cfg := app.Config{Keys: keys, Actions: map[keymap.Action]app.ActionFunc{"x": custom}, Panels: nil}
 	Install(&cfg, &engine.GitFake{})
-	if cfg.Keys != keys || cfg.Actions["x"] == nil || len(cfg.Panels) != 2 {
+	if cfg.Keys != keys || cfg.Actions["x"] == nil || len(cfg.Panels) != 3 {
 		t.Fatalf("config = %+v", cfg)
 	}
 	want := map[keymap.Context]map[string]keymap.Action{
 		keymap.Files:  {"s": StageFile, "u": UnstageFile, "esc": Back, "L": Unpushed, "l": keymap.ListOpen},
 		keymap.Diff:   {"s": StageHunk, "u": UnstageHunk, "l": keymap.SideNew},
-		keymap.Global: {"c": Commit, "super+enter": Commit, "P": Push, "U": Pull, "B": Branch},
+		keymap.Global: {"c": Commit, "super+enter": Commit, "P": Push, "U": Pull, "B": Branch, "b": ChooseBase},
 	}
 	for ctx, keys := range want {
 		for k, act := range keys {

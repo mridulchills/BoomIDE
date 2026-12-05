@@ -70,3 +70,66 @@ func (n *noted) File(ctx context.Context, path string, start, count int) (engine
 	}
 	return nv.File(ctx, path, start, count)
 }
+
+func (n *noted) commits() (engine.CommitSource, error) {
+	if cs, ok := n.Client.(engine.CommitSource); ok {
+		return cs, nil
+	}
+	return nil, engine.ErrNoGraph
+}
+
+// Graph implements engine.CommitSource against the pull request's own engine.
+func (n *noted) Graph(ctx context.Context) (engine.Graph, error) {
+	cs, err := n.commits()
+	if err != nil {
+		return engine.Graph{}, err
+	}
+	return cs.Graph(ctx)
+}
+
+// CommitFiles implements engine.CommitSource against the pull request's own engine.
+func (n *noted) CommitFiles(ctx context.Context, sha string) ([]engine.CommitFile, error) {
+	cs, err := n.commits()
+	if err != nil {
+		return nil, err
+	}
+	return cs.CommitFiles(ctx, sha)
+}
+
+// CommitInfo implements engine.CommitSource against the pull request's own engine.
+func (n *noted) CommitInfo(ctx context.Context, sha string) (engine.CommitInfo, error) {
+	cs, err := n.commits()
+	if err != nil {
+		return engine.CommitInfo{}, err
+	}
+	return cs.CommitInfo(ctx, sha)
+}
+
+// CommitDiff implements engine.CommitSource against the pull request's own engine.
+func (n *noted) CommitDiff(ctx context.Context, sha, path string) (engine.FileDiff, error) {
+	cs, err := n.commits()
+	if err != nil {
+		return engine.FileDiff{}, err
+	}
+	return cs.CommitDiff(ctx, sha, path)
+}
+
+// Bases implements engine.CommitSource against the pull request's own engine.
+func (n *noted) Bases(ctx context.Context) (engine.Bases, error) {
+	cs, err := n.commits()
+	if err != nil {
+		return engine.Bases{}, err
+	}
+	return cs.Bases(ctx)
+}
+
+// SetBase implements engine.CommitSource against the pull request's own engine.
+func (n *noted) SetBase(ctx context.Context, ref string) error {
+	cs, err := n.commits()
+	if err != nil {
+		return err
+	}
+	return cs.SetBase(ctx, ref)
+}
+
+var _ engine.CommitSource = (*noted)(nil)

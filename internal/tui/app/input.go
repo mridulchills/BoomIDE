@@ -52,13 +52,34 @@ func (m *Model) run(a keymap.Action) tea.Cmd {
 	case keymap.OverlayClose:
 		m.ClosePanel()
 	case keymap.FocusToggle:
-		if !m.lay.hasList() {
+		switch {
+		case !m.lay.hasList():
 			m.focus = keymap.Diff
-		} else if m.focus == keymap.Files {
+		case m.focus == keymap.Files && m.lay.hasGraph():
+			m.focus = keymap.Graph
+		case m.focus == keymap.Files || m.focus == keymap.Graph:
 			m.focus = keymap.Diff
-		} else {
+		default:
 			m.focus = keymap.Files
 		}
+	case keymap.GraphToggle:
+		return m.toggleGraph()
+	case keymap.GraphDown:
+		m.moveGraph(1)
+	case keymap.GraphUp:
+		m.moveGraph(-1)
+	case keymap.GraphFirst:
+		m.moveGraph(-len(m.graph.Commits))
+	case keymap.GraphLast:
+		m.moveGraph(len(m.graph.Commits))
+	case keymap.GraphPageDown:
+		m.moveGraph(max(m.lay.graphRows()-1, 1))
+	case keymap.GraphPageUp:
+		m.moveGraph(-max(m.lay.graphRows()-1, 1))
+	case keymap.GraphOpen:
+		return m.openGraphCommit()
+	case keymap.GraphBack:
+		m.focus = keymap.Files
 	case keymap.ViewToggle:
 		u := !m.effUni
 		m.unified = &u
@@ -174,6 +195,10 @@ func (m *Model) click(ev tea.Mouse) tea.Cmd {
 	switch {
 	case m.lay.onListDivider(ev.X, ev.Y):
 		m.divDrag = listDivider
+	case m.lay.onGraphDivider(ev.X, ev.Y):
+		m.divDrag = graphDivider
+	case m.lay.inGraph(ev.X, ev.Y):
+		return m.graphClick(ev.Y)
 	case !m.effUni && m.hasDiffRows() && m.lay.onColDivider(ev.X, ev.Y):
 		m.divDrag = colDivider
 	case m.lay.inList(ev.X, ev.Y):
@@ -208,6 +233,9 @@ func (m *Model) drag(ev tea.Mouse) {
 		return
 	case colDivider:
 		m.setSplit(permilleFor(m.lay.diffW, ev.X-m.lay.diffX))
+		return
+	case graphDivider:
+		m.setGraphHeight(ev.Y)
 		return
 	}
 	if !m.dragging || m.cur == nil || m.cur.model == nil {
@@ -272,6 +300,9 @@ func (m *Model) wheel(ev tea.Mouse) {
 	switch {
 	case m.lay.inList(ev.X, ev.Y):
 		m.fScroll += d
+		m.clampAll()
+	case m.lay.inGraph(ev.X, ev.Y):
+		m.gScroll += d
 		m.clampAll()
 	case m.lay.inDiff(ev.X, ev.Y):
 		m.scroll(d)
