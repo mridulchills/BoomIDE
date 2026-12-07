@@ -105,7 +105,7 @@ func (m *Model) buildItems() []filelist.Item {
 	if n := len(m.snap.Changes); n > 0 {
 		// The working tree is not listed while a commit or branch is open, so say
 		// that it has changes rather than let them look absent until a commit.
-		items[0].Note = fmt.Sprintf("%d uncommitted (esc)", n)
+		items[0].Note = fmt.Sprintf("%d uncommitted", n)
 	}
 	return items
 }

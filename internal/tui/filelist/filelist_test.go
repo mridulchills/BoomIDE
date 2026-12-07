@@ -202,9 +202,9 @@ func TestTitled(t *testing.T) {
 
 func TestTitledHeadingNote(t *testing.T) {
 	items := Titled("abc123 fix", 100, []engine.Change{{Path: "a.go", Group: 100, Status: "A"}})
-	items[0].Note = "3 uncommitted (esc)"
+	items[0].Note = "3 uncommitted"
 	rows := Render(items, Params{Width: 60, Height: 2}, theme.Mocha())
-	if got := ansi.Strip(rows[0]); !strings.HasPrefix(got, "▾ abc123 fix 1 · 3 uncommitted (esc)") {
+	if got := ansi.Strip(rows[0]); !strings.HasPrefix(got, "▾ abc123 fix 1 · 3 uncommitted") {
 		t.Errorf("heading = %q", got)
 	}
 }
