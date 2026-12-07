@@ -73,9 +73,13 @@ type viewer struct {
 	gMove    *gStart
 }
 
-// gStart is where g, which jumps to the top at once, began: a d right after
-// it undoes the jump and opens the definition (gd).
-type gStart struct{ cur, top int }
+// gStart is where g, which jumps to the top at once, began, and the cursor
+// line's text then: a d right after it undoes the jump and opens the
+// definition (gd), even if loading the top dropped that line's chunk.
+type gStart struct {
+	cur, top int
+	line     string
+}
 
 func newViewer(hb *hub) *viewer {
 	return &viewer{hb: hb, chunks: map[int][]string{}, loading: map[int]bool{}, w: 80, h: 24}
@@ -255,11 +259,12 @@ func (v *viewer) key(k tea.KeyPressMsg, h app.Host) tea.Cmd {
 		// gd: g already jumped to the top; undo that and open the definition.
 		v.cur, v.top = g.cur, g.top
 		v.clamp()
-		return v.defKey(h)
+		return tea.Batch(v.ensure(), v.defKey(h, g.line))
 	}
 	act := v.hb.route(CtxViewer, k.String())
 	if act == ViewTop {
-		v.gMove = &gStart{v.cur, v.top}
+		line, _ := v.line(v.cur)
+		v.gMove = &gStart{v.cur, v.top, line}
 	}
 	if cmd, ok := v.hb.global(act, h); ok {
 		return cmd
@@ -442,13 +447,9 @@ func (v *viewer) Hover(m tea.Mouse, h app.Host) bool {
 	return true
 }
 
-// defKey opens the definition of the word on the cursor line: the word last
-// clicked on that line, else the line's first call.
-func (v *viewer) defKey(h app.Host) tea.Cmd {
-	markup, ok := v.line(v.cur)
-	if !ok {
-		return nil
-	}
+// defKey opens the definition of the word on the cursor line, whose markup
+// is given: the word last clicked on that line, else the line's first call.
+func (v *viewer) defKey(h app.Host, markup string) tea.Cmd {
 	text := codeview.Plain(markup)
 	var t codeview.Token
 	found := false

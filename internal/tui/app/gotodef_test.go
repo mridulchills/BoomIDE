@@ -154,3 +154,27 @@ func TestGDInTheDiffUndoesTheJumpToTop(t *testing.T) {
 		t.Errorf("stray d asked for a definition: %+v", rec.reqs)
 	}
 }
+
+func TestGDInTheDiffKeepsTheSelection(t *testing.T) {
+	rec := &defRecorder{}
+	h := newHarness(t, fixture(), Config{GoToDef: rec.fn})
+	h.start(140, 30)
+	h.key("tab")
+	for range 4 {
+		h.key("j")
+	}
+	h.key("V")
+	h.key("j")
+	want := h.m.Selection()
+	if want.Empty() {
+		t.Fatal("no selection to keep")
+	}
+	h.key("g")
+	h.key("d")
+	if len(rec.reqs) != 1 {
+		t.Fatalf("requests = %+v", rec.reqs)
+	}
+	if got := h.m.Selection(); got != want {
+		t.Errorf("gd changed the selection to %+v, want %+v", got, want)
+	}
+}

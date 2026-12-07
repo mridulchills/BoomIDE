@@ -681,3 +681,63 @@ func TestBackStackIsBounded(t *testing.T) {
 
 // hb is the hub the harness installed.
 func (h *harness) hb() *hub { return h.viewer.hb }
+
+func TestDiffJumpRereadsAFileTheViewerShowedBefore(t *testing.T) {
+	h := diffHarness(t)
+	h.openViewer("pkg/tracing/trace.go", 1)
+	h.must("Ln 1/30")
+	h.press("esc")
+	h.must("@@ -5")
+	// While the viewer is closed, lines are added above Start.
+	added := []string{"// new 1", "// new 2", "// new 3", "// new 4", "// new 5"}
+	h.files.Files["pkg/tracing/trace.go"] = append(added, h.files.Files["pkg/tracing/trace.go"]...)
+	h.files.Defs["tracing.Start"] = engine.DefResponse{Defs: []engine.Definition{{Path: "pkg/tracing/trace.go", Line: 17, Text: "func Start(ctx Context) Span {"}}}
+	x, y := h.at("tracing.Start(ctx)", 9)
+	h.click(x, y, tea.ModAlt)
+	h.waitFor("Ln 17/35")
+	_, row := h.at("func Start(ctx Context) Span {", 0)
+	if line := strings.Split(h.screen(), "\n")[row]; !strings.Contains(line, "17") {
+		t.Errorf("the declaration is drawn as %q, not as line 17", line)
+	}
+}
+
+func TestViewerGDAfterTheTopDroppedTheCursorChunk(t *testing.T) {
+	files := defFiles()
+	big := make([]string, 8000)
+	for i := range big {
+		big[i] = fmt.Sprintf("// line %d of big.go", i+1)
+	}
+	big[2499] = "\tgoA()"
+	big[4499] = "\tgoB()"
+	big[6499] = "\tTarget()"
+	files["big.go"] = big
+	h := newHarness(t, files)
+	h.files.Defs = map[string]engine.DefResponse{
+		"goA": {Defs: []engine.Definition{{Path: "big.go", Line: 4500, Text: "\tgoB()"}}},
+		"goB": {Defs: []engine.Definition{{Path: "big.go", Line: 6500, Text: "\tTarget()"}}},
+	}
+	h.start(140, 40)
+	// Walk the file so the viewer holds as many chunks as it keeps, none of
+	// them the top one.
+	h.openViewer("big.go", 2500)
+	h.waitFor("Ln 2500/8000")
+	x, y := h.at("goA()", 1)
+	h.click(x, y, tea.ModAlt)
+	h.waitFor("Ln 4500/8000")
+	x, y = h.at("goB()", 1)
+	h.click(x, y, tea.ModAlt)
+	h.waitFor("Ln 6500/8000")
+	// g loads the top, which drops the chunks far from it, the cursor's too.
+	h.press("g")
+	h.must("Ln 1/8000")
+	h.press("d")
+	h.waitFor("no definition found for Target")
+	if got := h.files.DefCalls(); got[len(got)-1].Word != "Target" {
+		t.Fatalf("queries = %+v", got)
+	}
+	h.waitFor("Target()") // the lines under the cursor are drawn again
+	_, row := h.at("Target()", 0)
+	if line := strings.Split(h.screen(), "\n")[row]; !strings.Contains(line, "6500") {
+		t.Errorf("Target() is drawn as %q, not as line 6500", line)
+	}
+}

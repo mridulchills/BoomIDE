@@ -84,19 +84,20 @@ func (hb *hub) answer(h app.Host, seq int, r app.DefRequest, fromViewer bool, re
 	return nil
 }
 
-// jump opens d in the viewer at its line.
+// jump opens d in the viewer at its line. A jump from the viewer may move
+// within the file it shows; any other jump reads the file afresh, since what
+// the viewer kept from an earlier visit may be out of date.
 func (hb *hub) jump(h app.Host, fromViewer bool, d engine.Definition) tea.Cmd {
 	v := hb.viewer
-	origin := ""
+	var cmd tea.Cmd
 	if fromViewer {
-		origin = v.origin
 		if v.path != "" {
 			hb.pushBack(backEntry{v.path, v.cur + 1, v.origin})
 		}
+		cmd = v.openKeep(d.Path, d.Line, v.origin)
 	} else {
-		hb.back = nil
+		cmd = v.open(d.Path, d.Line, "")
 	}
-	cmd := v.openKeep(d.Path, d.Line, origin)
 	h.OpenPanel(viewerID)
 	return cmd
 }

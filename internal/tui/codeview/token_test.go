@@ -21,6 +21,8 @@ func TestTokenAt(t *testing.T) {
 		{"qualified, on the qualifier", "x := tracing.Start(ctx)", 8, Token{Word: "tracing", Start: 5, End: 12}},
 		{"method on a call result", "x := f(a).Start()", 12, Token{Word: "Start", Qual: "_", Start: 10, End: 15}},
 		{"method on an index", "x := a[0].Start()", 11, Token{Word: "Start", Qual: "_", Start: 10, End: 15}},
+		{"method on a field", "s.config.Load()", 10, Token{Word: "Load", Qual: "_", Start: 9, End: 13}},
+		{"the field itself keeps its qualifier", "s.config.Load()", 3, Token{Word: "config", Qual: "s", Start: 2, End: 8}},
 		{"tab counts to the next stop", "\tfoo(1)", 5, Token{Word: "foo", Start: 4, End: 7}},
 		{"two tabs", "\t\tfoo", 8, Token{Word: "foo", Start: 8, End: 11}},
 		{"inside the tab itself", "\tfoo(1)", 2, Token{}},

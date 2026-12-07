@@ -11,9 +11,9 @@ import (
 type Token struct {
 	Word string
 	// Qual is the name written before a dot, the `pkg` of `pkg.Word`. It is
-	// "_" when the dot follows something that is not a name (a call or an
-	// index, as in `f().Word`), so the lookup still knows Word is reached
-	// through a value. It is "" for a bare name.
+	// "_" when the dot follows something that cannot be a package (a call,
+	// an index or a field, as in `f().Word` or `s.field.Word`), so the lookup
+	// still knows Word is reached through a value. It is "" for a bare name.
 	Qual string
 	// Start and End are display columns of the word in the line, End
 	// exclusive, with tabs expanded at TabWidth.
@@ -165,6 +165,8 @@ func tokenAround(text string, gs []glyph, at int) (Token, bool) {
 			j--
 		}
 		switch {
+		case j < q && j > 0 && gs[j-1].r == '.':
+			t.Qual = "_"
 		case j < q && !unicode.IsDigit(gs[j].r):
 			t.Qual = text[gs[j].byteI:gs[q].byteI]
 		case j == q && q > 0 && (gs[q-1].r == ')' || gs[q-1].r == ']'):

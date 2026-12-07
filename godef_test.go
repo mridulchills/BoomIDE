@@ -332,6 +332,22 @@ func TestDefFromMethodCallListsEveryCandidateMethodsFirst(t *testing.T) {
 	}
 }
 
+func TestDefFromValueQualifierIgnoresBlankImports(t *testing.T) {
+	files := monorepo()
+	files["services/a/x.go"] = "package main\n\ntype X struct{}\n\nfunc (x *X) Run() {}\n\nfunc getX() *X { return nil }\n"
+	files["services/a/blank.go"] = "package main\n\nimport _ \"embed\"\n\nfunc f() { getX().Run() }\n"
+	files["services/a/blankws.go"] = "package main\n\nimport _ \"github.com/acme/a/internal/util\"\n\nfunc g() { getX().Run() }\n"
+	s := defRepo(t, files)
+	// "_" is the qualifier of a name reached through a value, as in
+	// getX().Run(): a blank import binds no name, so it is a method call.
+	for _, from := range []string{"services/a/blank.go", "services/a/blankws.go"} {
+		ans := defsOf(t, s, "Run", "_", from)
+		if got := paths(ans); len(got) == 0 || got[0] != "services/a/x.go:5" || ans.Scope == "external" || ans.Scope == "import" {
+			t.Errorf("%s: getX().Run = %v scope %q note %q, want the method in services/a/x.go", from, got, ans.Scope, ans.Note)
+		}
+	}
+}
+
 func TestDefFromDotImport(t *testing.T) {
 	files := monorepo()
 	files["services/c/dot.go"] = "package main\n\nimport . \"github.com/acme/common\"\n\nfunc f() { GetUser() }\n"

@@ -327,8 +327,8 @@ func filesUnder(files []FileEntry, dir string) []FileEntry {
 // resolveQual finds which import the qualifier names. found is false when the
 // qualifier is not an import (a variable, so the call is a method call).
 func resolveQual(root string, files []FileEntry, t *goModTable, imports []goImport, qual string) (importPath string, found bool) {
-	for _, im := range imports { // an explicit alias is exact
-		if im.Alias == qual {
+	for _, im := range imports { // an explicit alias is exact; a blank one names nothing
+		if im.Alias == qual && im.Alias != "_" {
 			return im.Path, true
 		}
 	}

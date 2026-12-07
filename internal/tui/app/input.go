@@ -30,7 +30,8 @@ func (m *Model) key(msg tea.KeyPressMsg) tea.Cmd {
 	}
 	if g != nil && k == "d" && m.focus == keymap.Diff && m.cfg.GoToDef != nil {
 		// gd: g already jumped to the top; undo that and open the definition.
-		m.dCursor, m.dScroll = g.cursor, g.scroll
+		m.setCursor(g.cursor)
+		m.dScroll = g.scroll
 		m.clampAll()
 		return m.defKey()
 	}
