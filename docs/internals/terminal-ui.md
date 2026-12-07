@@ -11,8 +11,9 @@ The terminal UI is a client of the same engine the browser UI uses. It lives
 entirely under `internal/tui/` plus five small root files (`tui_cmd.go` and
 `herdr_cmd.go` for the commands, `tui_pr.go` for pull request review, and
 `tui_api.go` and `tui_commit.go` for the TUI's git endpoints) and short `tui`
-and `herdr` dispatches in `main.go`. Nothing under `web/` or `server.go` is
-touched, so syncing from upstream stays conflict-free.
+and `herdr` dispatches in `main.go`. Nothing under `web/` is touched, and
+`server.go` gains only the small `handleDefFrom` hook for go to definition (its
+logic lives in `godef.go`), so syncing from upstream stays conflict-free.
 
 ## How it reaches the engine
 
@@ -54,6 +55,7 @@ terminal UI's own engine, so `server.go` is unchanged.
 | Fuzzy file names (file finder) | `/api/find` |
 | Workspace text and regex search | `/api/search` |
 | Any file's lines, tokenized for syntax colors, in chunks | `/api/file` |
+| Go to definition, ranked by the clicked file's imports and location (the `from` and `qual` parameters; without `from` it is the plain word search the browser UI uses) | `/api/def` |
 
 The in-process loopback choice keeps the UI free of engine internals (the
 engine is `package main` and could not be imported anyway), needs no second
@@ -82,7 +84,7 @@ Each package has a small surface and tests plus a benchmark (`make verify`).
 | Package | Responsibility |
 | :--- | :--- |
 | `internal/tui/engine` | The `Client` interface (`Meta`, `Changes`, `Diff`, `Subscribe`), the plain data it returns, the HTTP implementation, and `Fake` for tests. `Switch` is a `Client` whose engine can be swapped. `PRAPI` (`pr*.go`) is the separate pull request interface. The separate `Git` interface (`git.go`, `git_http.go`, `git_fake.go`) holds every git action. `CommitSource` (`graph.go`) reads the branch graph, its commits and its bases; `Switch` forwards it to the current engine. The only package that knows about HTTP. |
-| `internal/tui/engine` | The `Client` interface (`Meta`, `Changes`, `Diff`, `Subscribe`), the plain data it returns, the HTTP implementation, and `Fake` for tests. `Switch` is a `Client` whose engine can be swapped. `PRAPI` (`pr*.go`) is the separate pull request interface. Navigation has its own small `Navigator` interface (`Find`, `Search`, `File`) in `nav*.go`, with its own HTTP implementation and `NavFake`. The only package that knows about HTTP. |
+| `internal/tui/engine` | The `Client` interface (`Meta`, `Changes`, `Diff`, `Subscribe`), the plain data it returns, the HTTP implementation, and `Fake` for tests. `Switch` is a `Client` whose engine can be swapped. `PRAPI` (`pr*.go`) is the separate pull request interface. Navigation has its own small `Navigator` interface (`Find`, `Search`, `File`) in `nav*.go`, with its own HTTP implementation and `NavFake`; go to definition is the separate optional `Definer` interface beside it. The only package that knows about HTTP. |
 | `internal/tui/diffmodel` | Pure data: aligns a file's rows into side-by-side pairs and a unified list, with word-level spans for the intra-line highlight. |
 | `internal/tui/theme` | Catppuccin Mocha palette and the diff tints derived from it (line wash, stronger word emphasis, selection, hunk header). |
 | `internal/tui/keymap` | Central data-driven key table: contexts, actions, bindings, canonical key names (`cmd` is `super`), and help generation. |
@@ -92,8 +94,8 @@ Each package has a small surface and tests plus a benchmark (`make verify`).
 | `internal/tui/filelist` | The same for the file panel: grouping, cursor movement, scrolling, hit testing. |
 | `internal/tui/hunkpatch` | Pure: builds the patch text for a whole hunk or for only the selected changed lines, for staging or unstaging. |
 | `internal/tui/textedit` | A small multi-line text buffer with a cursor, used for the commit message. |
-| `internal/tui/codeview` | Draws source lines (the engine's token markup) with line numbers, syntax colors, cursor and selection, for the viewport only. |
-| `internal/tui/nav` | Code navigation: the file finder, workspace search, file viewer and editor hand-off, installed with `nav.Install`. Reads the engine through `engine.Navigator`. |
+| `internal/tui/codeview` | Draws source lines (the engine's token markup) with line numbers, syntax colors, cursor, selection and an optional underlined word, for the viewport only. `TokenAt` and `Primary` find the identifier at a column or on a line. |
+| `internal/tui/nav` | Code navigation: the file finder, workspace search, file viewer, go to definition (lookup, picker and back stack) and editor hand-off, installed with `nav.Install`. Reads the engine through `engine.Navigator` and `engine.Definer`. |
 | `internal/tui/app` | The Bubble Tea model: layout, input, live refresh, overlay panels, footer notices (`NoticeMsg`). |
 | `internal/tui/herdr` | Everything that talks to herdr behind a small `Client` interface: the Cmd+E toggle, the `Sink` that types into the agent pane, the message format, the `CLI` implementation and a `Fake`. |
 | `internal/tui/handoff` | The `a` key: a comment prompt panel plus the action and binding that send the selection to the agent. Wired in with `handoff.Install(&cfg)`. |
@@ -191,8 +193,49 @@ Each package has a small surface and tests plus a benchmark (`make verify`).
     `Host.Selection` returns it while the viewer is open, so `a` sends it to
     the agent as in a diff (the comment box replaces the viewer). It covers
     only loaded lines next to the cursor, so its line range always matches its
-    text. `esc` clears the selection, then returns to where you came from (the
-    finder or search with its results intact, or the diff).
+    text. `esc` clears the selection, then walks back through any definitions
+    you jumped through, then returns to where you came from (the finder or
+    search with its results intact, or the diff).
+  - *Go to definition.* `alt+click` or `ctrl+click` on a word in the viewer or
+    in either side of the diff (side by side or unified), or `gd` on the cursor
+    line (the word last clicked on that line, else its first call), opens the
+    word's declaration in the viewer at that line. A plain click keeps its
+    meaning. `cmd+click` is not possible: a terminal never reports the cmd key
+    with a mouse event (Ghostty encodes only shift, alt and ctrl), so it
+    arrives as a plain click. ctrl+click may be taken by the multiplexer
+    first (herdr tries to open a link under the pointer), which is why alt is
+    the primary gesture. `gd` works by letting `g` jump to the top at once and,
+    if `d` is the very next key, undoing that jump; the keymap lists `gd` for
+    the help overlay only.
+    - *Underline.* With mouse mode 1003 on (only in the viewer and with a diff
+      on screen; every other screen stays on 1002), motion with `alt` or
+      `ctrl` held underlines the one identifier under the pointer. A modifier
+      pressed alone sends no event, so the underline appears on the first
+      motion. It marks "looks like a name", not "resolved": no engine call is
+      made while hovering, and a `tea.WithFilter` (`app.MotionFilter`) drops
+      motion that changes nothing before it reaches the update loop, so the
+      screen is redrawn only when the word under the pointer changes.
+      Keywords, predeclared names, numbers, strings and comments are not
+      underlined and a click on them does nothing.
+    - *Lookup.* `engine.Definer` over `/api/def?sym=&from=&qual=`, index only:
+      no language server and no extra process (the TUI engine keeps its LSP
+      manager off). The engine (`godef.go`) reads the clicked file's import
+      block with `go/parser` (imports only), maps `pkg.Sym` through the
+      imports and the `go.mod` module paths (and local `replace` directives)
+      to one directory, and scans only that directory, so the 400-file cap of
+      the browser's search no longer applies; a package outside the workspace
+      reports "outside the workspace" instead of guessing. Other names are
+      searched in the file's own directory, then its module, then the
+      workspace, and a method call (`x.Name()`) lists every candidate, methods
+      and nearest first. Declarations are found by a line scan that also
+      understands grouped `const (`, `var (` and `type (` blocks. The only
+      state kept between lookups is the module table (one small entry per
+      `go.mod`), rebuilt when the index is.
+    - *Result.* One candidate jumps. Several open a small picker (path:line
+      and the declaring line; `⏎` opens, `esc` cancels). None shows a one-line
+      notice. The places jumped from form a back stack of at most 64 entries;
+      a jump from the diff starts a new trail and `esc` in the viewer returns
+      to the diff where the click was.
   - *Editor.* `e` suspends the UI and runs Neovim (`nvim`) on the
     current file at the current line (`+<line>`), through Bubble Tea's process
     exec. When the editor exits the UI resumes and re-reads the change list and
@@ -427,6 +470,12 @@ Later features add to the UI without editing core views:
   `Geometry` (where the open panel was drawn, to map mouse positions). The
   app handles `RefreshMsg` (re-read changes and diff after an external edit;
   a non-empty `Notice` is shown as a footer error notice).
+- **Pointer hover.** A `Panel` may implement `app.Hoverer` (`WantsMotion`,
+  `Hover`) to follow the pointer with no button held. The view asks the
+  terminal for all-motion reports only while such a panel is open, or while a
+  diff is on screen and `Config.GoToDef` is set. `Config.GoToDef` is the
+  go-to-definition hook the navigation feature installs; the app finds the word
+  and calls it.
 - **Help contexts.** Contexts registered later (with `keymap.Map.SetTitle` for
   a heading) appear in the `?` overlay automatically.
 

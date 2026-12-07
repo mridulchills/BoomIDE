@@ -19,15 +19,27 @@ func (m *Model) key(msg tea.KeyPressMsg) tea.Cmd {
 	if m.notice.kind != NoticeBusy {
 		m.notice = notice{}
 	}
+	m.hover = nil
+	g := m.gMove
+	m.gMove = nil
 	if m.panel != nil {
 		if k == "ctrl+c" {
 			return m.run(keymap.Quit)
 		}
 		return m.panel.Update(msg, m)
 	}
+	if g != nil && k == "d" && m.focus == keymap.Diff && m.cfg.GoToDef != nil {
+		// gd: g already jumped to the top; undo that and open the definition.
+		m.dCursor, m.dScroll = g.cursor, g.scroll
+		m.clampAll()
+		return m.defKey()
+	}
 	act, ok := m.keys.Lookup(m.focus, k)
 	if !ok {
 		return nil
+	}
+	if act == keymap.DiffTop && m.focus == keymap.Diff {
+		m.gMove = &gStart{m.dCursor, m.dScroll}
 	}
 	return m.run(act)
 }
@@ -185,6 +197,7 @@ func (m *Model) diffParams() diffview.Params {
 	if m.selActive {
 		p.Sel, p.SelLo, p.SelHi, p.SelSide = true, min(m.selAnchor, m.selHead), max(m.selAnchor, m.selHead), m.dSide
 	}
+	p.Underline = m.hover
 	return p
 }
 
@@ -192,6 +205,7 @@ func (m *Model) click(ev tea.Mouse) tea.Cmd {
 	if m.panel != nil || ev.Button != tea.MouseLeft {
 		return nil
 	}
+	m.hover = nil
 	switch {
 	case m.lay.onListDivider(ev.X, ev.Y):
 		m.divDrag = listDivider
@@ -211,6 +225,10 @@ func (m *Model) click(ev tea.Mouse) tea.Cmd {
 		if m.cur == nil || m.cur.model == nil {
 			return nil
 		}
+		if cmd, ok := m.defClick(ev); ok {
+			return cmd
+		}
+		m.noteClick(ev)
 		hit, ok := diffview.Locate(m.cur.model, m.diffParams(), ev.X-m.lay.diffX, ev.Y-m.lay.diffTop)
 		if !ok {
 			return nil
@@ -279,6 +297,7 @@ func (m *Model) wheel(ev tea.Mouse) {
 	if m.panel != nil {
 		return
 	}
+	m.hover = nil
 	d := wheelStep
 	switch ev.Button {
 	case tea.MouseWheelUp:

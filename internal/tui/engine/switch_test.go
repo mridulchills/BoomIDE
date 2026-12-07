@@ -193,3 +193,24 @@ func TestSwitchForwardsNavigationToCurrentClient(t *testing.T) {
 		t.Error("a client without navigation should report an error")
 	}
 }
+
+func TestSwitchForwardsDefinitionToCurrentClient(t *testing.T) {
+	a := navClient{NewFake(Meta{Name: "a"}, snapOf("a"), nil), NewNavFake(nil)}
+	b := navClient{NewFake(Meta{Name: "b"}, snapOf("b"), nil), NewNavFake(nil)}
+	a.Defs = map[string]DefResponse{"X": {Defs: []Definition{{Path: "a.go", Line: 1}}}}
+	b.Defs = map[string]DefResponse{"X": {Defs: []Definition{{Path: "b.go", Line: 2}}}}
+	sw := NewSwitch(a)
+	var _ Definer = sw // the app installs go to definition when the engine has it
+	ctx := context.Background()
+	if r, err := sw.Definition(ctx, DefQuery{Path: "f.go", Word: "X"}); err != nil || len(r.Defs) != 1 || r.Defs[0].Path != "a.go" {
+		t.Fatalf("definition = %+v, %v", r, err)
+	}
+	sw.Swap(b)
+	if r, err := sw.Definition(ctx, DefQuery{Path: "f.go", Word: "X"}); err != nil || len(r.Defs) != 1 || r.Defs[0].Path != "b.go" {
+		t.Fatalf("definition after swap = %+v, %v", r, err)
+	}
+	sw.Swap(NewFake(Meta{}, snapOf(""), nil))
+	if _, err := sw.Definition(ctx, DefQuery{Word: "X"}); err == nil {
+		t.Error("a client without definitions should report an error")
+	}
+}

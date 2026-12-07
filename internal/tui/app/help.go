@@ -16,6 +16,7 @@ import (
 // same table that drives the keys, so it cannot drift from them.
 type helpPanel struct {
 	keys   *keymap.Map
+	defs   bool // go to definition is on: say how to use it
 	offset int
 	total  int // lines in the full text, from the last View
 	page   int // visible lines, from the last View
@@ -77,6 +78,15 @@ func (p *helpPanel) View(width, height int, th theme.Theme) []string {
 		}
 	}
 	lines = append(lines, "", theme.Paint("Mouse: click a file, wheel to scroll (shift+wheel sideways), drag over diff lines to select, drag a divider to resize.", th.Subtext, nil, false))
+	if p.defs {
+		for _, l := range []string{
+			"Definitions: alt+click or ctrl+click a word, or gd on a line.",
+			"Hold alt or ctrl and move the pointer to underline what a click opens.",
+			"cmd+click is not possible: a terminal never reports cmd with the mouse.",
+		} {
+			lines = append(lines, theme.Paint(l, th.Subtext, nil, false))
+		}
+	}
 	p.total, p.page = len(lines), height
 	if len(lines) > height {
 		p.offset = min(p.offset, len(lines)-height)

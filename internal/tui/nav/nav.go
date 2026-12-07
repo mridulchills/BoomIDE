@@ -88,6 +88,13 @@ type hub struct {
 	finder *finder
 	search *search
 	viewer *viewer
+	picker *defPicker
+
+	// Go to definition: the newest lookup (older answers are dropped), its
+	// cancel, and the places to return to.
+	defSeq    int
+	defCancel context.CancelFunc
+	back      []backEntry
 }
 
 // Install adds navigation to cfg: key bindings, actions and panels. cfg.Engine
@@ -106,8 +113,12 @@ func InstallWith(cfg *app.Config, nav engine.Navigator, o Options) {
 	hb.finder = newFinder(hb)
 	hb.search = newSearch(hb)
 	hb.viewer = newViewer(hb)
+	hb.picker = newDefPicker(hb)
 	registerKeys(cfg.Keys)
-	cfg.Panels = append(cfg.Panels, hb.finder, hb.search, hb.viewer)
+	cfg.Panels = append(cfg.Panels, hb.finder, hb.search, hb.viewer, hb.picker)
+	if _, ok := nav.(engine.Definer); ok {
+		cfg.GoToDef = func(h app.Host, r app.DefRequest) tea.Cmd { return hb.lookup(h, r, false) }
+	}
 	cfg.Actions[ActFinder] = hb.openFinder
 	cfg.Actions[ActSearch] = hb.openSearch
 	cfg.Actions[ActOpen] = hb.openCurrent
@@ -148,7 +159,8 @@ func registerKeys(m *keymap.Map) {
 		{Keys: []string{"g", "home"}, Action: ViewTop, Context: CtxViewer, Help: "top of file"},
 		{Keys: []string{"G", "end"}, Action: ViewBottom, Context: CtxViewer, Help: "bottom of file"},
 		{Keys: []string{"V"}, Action: ViewSelect, Context: CtxViewer, Help: "start / end line selection"},
-		{Keys: []string{"esc"}, Action: ViewBack, Context: CtxViewer, Help: "clear selection, then go back"},
+		{Keys: []string{"gd"}, Action: keymap.GoToDef, Context: CtxViewer, Help: "open the definition of the word on the line (or alt+click, ctrl+click a word)"},
+		{Keys: []string{"esc"}, Action: ViewBack, Context: CtxViewer, Help: "clear selection, then back to where you jumped from, then close"},
 	} {
 		m.Register(b)
 	}

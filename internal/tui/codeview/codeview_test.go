@@ -176,7 +176,7 @@ func TestRenderTruncatesLongAndWideLines(t *testing.T) {
 			t.Errorf("overflow: %q", ansi.Strip(r))
 		}
 	}
-	if got := lineBody(nil, 0, th.Base, th); got != "" {
+	if got := lineBody(nil, 0, th.Base, th, [2]int{}); got != "" {
 		t.Errorf("zero width = %q", got)
 	}
 }

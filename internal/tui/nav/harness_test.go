@@ -60,6 +60,15 @@ func sourceFile(n int) []string {
 
 func newHarness(t testing.TB, files map[string][]string) *harness {
 	t.Helper()
+	return newHarnessDiff(t, files, engine.FileDiff{Path: "src/main.go", Hunks: []engine.Hunk{{OldStart: 40, NewStart: 40, Rows: []engine.Row{
+		{Kind: engine.Context, OldLine: 40, NewLine: 40, Text: "keep"},
+		{Kind: engine.Add, NewLine: 41, Text: "added"},
+	}}}})
+}
+
+// newHarnessDiff is newHarness with the diff of src/main.go chosen.
+func newHarnessDiff(t testing.TB, files map[string][]string, diff engine.FileDiff) *harness {
+	t.Helper()
 	root := t.TempDir()
 	for p := range files {
 		abs := filepath.Join(root, p)
@@ -74,10 +83,6 @@ func newHarness(t testing.TB, files map[string][]string) *harness {
 		{Path: "src/main.go", Group: engine.Unstaged, Status: "M"},
 		{Path: "gone.go", Group: engine.Unstaged, Status: "D"},
 	}}
-	diff := engine.FileDiff{Path: "src/main.go", Hunks: []engine.Hunk{{OldStart: 40, NewStart: 40, Rows: []engine.Row{
-		{Kind: engine.Context, OldLine: 40, NewLine: 40, Text: "keep"},
-		{Kind: engine.Add, NewLine: 41, Text: "added"},
-	}}}}
 	eng := engine.NewFake(engine.Meta{Name: "demo", Root: root, Git: true, Ready: true}, snap, map[engine.Key]engine.FileDiff{
 		{Path: "src/main.go", Group: engine.Unstaged}: diff,
 		{Path: "gone.go", Group: engine.Unstaged}:     {Path: "gone.go"},

@@ -91,6 +91,7 @@ func (m *Model) applyDiff(d diffMsg) {
 		}
 	}
 	m.cur = l
+	m.hover, m.clickOK = nil, false
 	m.clearSelection()
 	m.syncMode()
 	m.clampAll()

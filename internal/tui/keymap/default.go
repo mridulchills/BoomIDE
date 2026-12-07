@@ -30,6 +30,10 @@ const (
 	SideNew      Action = "diff.side-new"
 	SelectToggle Action = "select.toggle"
 	DiffBack     Action = "diff.back"
+	// GoToDef opens the definition of the word on the cursor line. Its key
+	// is the two-key chord `gd`, which the views recognise themselves (a
+	// binding holds one key); the entry exists so the help overlay lists it.
+	GoToDef Action = "def.goto"
 
 	// Layout and sideways scrolling.
 	ScrollLeft   Action = "hscroll.left"
@@ -99,6 +103,7 @@ func Default() *Map {
 		{[]string{"shift+right"}, ScrollRight, Diff, "scroll the diff right"},
 		{[]string{"0"}, ScrollReset, Diff, "scroll back to the first column"},
 		{[]string{"V"}, SelectToggle, Diff, "start / end line selection"},
+		{[]string{"gd"}, GoToDef, Diff, "open the definition of the word on the line (or alt+click, ctrl+click a word)"},
 		{[]string{"esc"}, DiffBack, Diff, "clear selection, then back to files"},
 
 		{[]string{"j", "down"}, GraphDown, Graph, "next commit"},

@@ -92,6 +92,17 @@ func Mocha() Theme {
 // Paint renders s with the given colors; a nil color leaves that side to the
 // terminal.
 func Paint(s string, fg, bg color.Color, bold bool) string {
+	return paint(s, fg, bg, bold)
+}
+
+// PaintUnderline is Paint with an underline, for text that can be clicked. It
+// asks for the underline itself rather than through lipgloss, which styles an
+// underlined string one character at a time.
+func PaintUnderline(s string, fg, bg color.Color, bold bool) string {
+	return "\x1b[4m" + Paint(s, fg, bg, bold)
+}
+
+func paint(s string, fg, bg color.Color, bold bool) string {
 	st := lipgloss.NewStyle()
 	if fg != nil {
 		st = st.Foreground(fg)

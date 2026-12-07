@@ -86,6 +86,8 @@ type Server struct {
 
 	reviewFlow *ReviewWorkflowManager
 
+	defs defCache // module table for context-aware /api/def
+
 	lastReq atomic.Int64 // unix nanos of the most recent request
 
 	// streamsDone closes when the HTTP server starts shutting down, so event
@@ -2633,6 +2635,10 @@ func (s *Server) handleDef(w http.ResponseWriter, r *http.Request) {
 		fail(w, 400, "no symbol")
 		return
 	}
+	if from := r.URL.Query().Get("from"); from != "" {
+		s.handleDefFrom(w, r, sym, strings.TrimSpace(r.URL.Query().Get("qual")), from)
+		return
+	}
 	res, _, err := SearchContext(r.Context(), s.ix, SearchOpts{
 		Query: sym, Word: true, Case: true,
 		MaxFiles: 400, MaxPerFil: 20, classifyDefs: true,
@@ -2689,6 +2695,38 @@ func (s *Server) handleDef(w http.ResponseWriter, r *http.Request) {
 		"symbol": sym, "defs": defs, "refCount": refs,
 		"lsp": map[string]any{"state": string(state), "server": server},
 	})
+}
+
+// handleDefFrom is /api/def when the caller names the file the symbol was
+// clicked in (`from`) and, for a `pkg.Sym` call, the qualifier (`qual`): the
+// answer is ranked by what that file imports and where it lives.
+func (s *Server) handleDefFrom(w http.ResponseWriter, r *http.Request, sym, qual, from string) {
+	start := time.Now()
+	_, rel, ok := s.safePath(from)
+	if !ok {
+		fail(w, 400, "bad path")
+		return
+	}
+	if !symbols.IdentRe.MatchString(sym) || qual != "" && !symbols.IdentRe.MatchString(qual) {
+		fail(w, 400, "not an identifier")
+		return
+	}
+	ans, err := s.resolveDefFrom(r.Context(), sym, qual, rel)
+	if err != nil {
+		if errors.Is(err, context.Canceled) || r.Context().Err() != nil {
+			return
+		}
+		fail(w, 500, err.Error())
+		return
+	}
+	defs := ans.Defs
+	if defs == nil {
+		defs = []defHit{}
+	}
+	if ui.Verbose {
+		ui.Status("info", "def", fmt.Sprintf("%q from %s · %d definitions, scope %s  (%s)", sym, rel, len(defs), ans.Scope, ui.FmtDuration(time.Since(start))), 0, os.Stdout)
+	}
+	writeJSON(w, map[string]any{"symbol": sym, "qual": qual, "defs": defs, "scope": ans.Scope, "note": ans.Note})
 }
 
 func (s *Server) handleReindex(w http.ResponseWriter, r *http.Request) {
