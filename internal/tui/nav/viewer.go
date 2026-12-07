@@ -63,6 +63,22 @@ type viewer struct {
 	dragging  bool
 	dragMoved bool
 	w, h      int // size drawn last
+
+	// Go to definition: the word under the pointer while alt or ctrl is
+	// held (underlined), the last plain click, and a pending g.
+	hover    *codeview.Underline
+	clickOK  bool
+	clickRow int
+	clickCol int
+	gMove    *gStart
+}
+
+// gStart is where g, which jumps to the top at once, began, and the cursor
+// line's text then: a d right after it undoes the jump and opens the
+// definition (gd), even if loading the top dropped that line's chunk.
+type gStart struct {
+	cur, top int
+	line     string
 }
 
 func newViewer(hb *hub) *viewer {
@@ -75,7 +91,31 @@ func (*viewer) ID() string { return viewerID }
 func (*viewer) Fullscreen() bool { return true }
 
 // open points the viewer at path, 1-based line, remembering origin for esc.
+// Opening a file this way starts a new trail: the places jumped from are
+// forgotten.
 func (v *viewer) open(path string, line int, origin string) tea.Cmd {
+	v.hb.back = nil
+	return v.reload(path, line, origin)
+}
+
+// openKeep is open that keeps the back stack, for jumps and for walking back.
+func (v *viewer) openKeep(path string, line int, origin string) tea.Cmd {
+	if path == v.path && v.loaded && !v.deleted && !v.image && v.err == "" {
+		// The same file is on screen: move within it instead of reloading.
+		v.origin = origin
+		v.notice, v.hover, v.clickOK, v.selActive = "", nil, false, false
+		v.want = max(line-1, 0)
+		v.cur = min(v.want, max(v.total-1, 0))
+		v.top = max(v.cur-v.bodyH()/2, 0)
+		v.clamp()
+		return v.ensure()
+	}
+	return v.reload(path, line, origin)
+}
+
+// reload shows path from the start: nothing of the file on screen is reused.
+func (v *viewer) reload(path string, line int, origin string) tea.Cmd {
+	v.hover, v.clickOK, v.gMove = nil, false, nil
 	v.gen++
 	v.path, v.origin = path, origin
 	v.loaded, v.total, v.lang, v.deleted, v.image, v.err, v.notice = false, 0, "", false, false, "", ""
@@ -157,9 +197,13 @@ func (v *viewer) Update(msg tea.Msg, h app.Host) tea.Cmd {
 		return v.wheel(msg.Mouse())
 	case tea.MouseClickMsg:
 		if m := msg.Mouse(); m.Button == tea.MouseLeft {
-			v.click(m, h)
+			return v.click(m, h)
 		}
 	case tea.MouseMotionMsg:
+		if m := msg.Mouse(); m.Button == tea.MouseNone {
+			v.Hover(m, h)
+			return nil
+		}
 		return v.drag(msg.Mouse(), h)
 	case tea.MouseReleaseMsg:
 		if v.dragging {
@@ -208,8 +252,20 @@ func (v *viewer) clamp() {
 }
 
 func (v *viewer) key(k tea.KeyPressMsg, h app.Host) tea.Cmd {
-	v.notice = ""
+	v.notice, v.hover = "", nil
+	g := v.gMove
+	v.gMove = nil
+	if g != nil && k.String() == "d" {
+		// gd: g already jumped to the top; undo that and open the definition.
+		v.cur, v.top = g.cur, g.top
+		v.clamp()
+		return tea.Batch(v.ensure(), v.defKey(h, g.line))
+	}
 	act := v.hb.route(CtxViewer, k.String())
+	if act == ViewTop {
+		line, _ := v.line(v.cur)
+		v.gMove = &gStart{v.cur, v.top, line}
+	}
 	if cmd, ok := v.hb.global(act, h); ok {
 		return cmd
 	}
@@ -221,6 +277,9 @@ func (v *viewer) key(k tea.KeyPressMsg, h app.Host) tea.Cmd {
 		if v.selActive {
 			v.selActive = false
 			return nil
+		}
+		if e, ok := v.hb.popBack(); ok {
+			return v.openKeep(e.path, e.line, e.origin)
 		}
 		h.ClosePanel()
 		if v.origin != "" {
@@ -318,11 +377,105 @@ func (v *viewer) bodyLine(m tea.Mouse, h app.Host) (int, bool) {
 	return v.top + row, true
 }
 
-func (v *viewer) click(m tea.Mouse, h app.Host) {
-	if i, ok := v.bodyLine(m, h); ok {
-		v.cur, v.anchor = i, i
-		v.selActive, v.dragging, v.dragMoved = false, true, false
+func (v *viewer) click(m tea.Mouse, h app.Host) tea.Cmd {
+	v.hover = nil
+	i, ok := v.bodyLine(m, h)
+	if !ok {
+		return nil
 	}
+	if m.Mod&app.DefMod != 0 {
+		if t, ok := v.tokenAt(m, h); ok {
+			v.cur, v.selActive, v.dragging = i, false, false
+			return v.lookup(h, t)
+		}
+	}
+	v.cur, v.anchor = i, i
+	v.selActive, v.dragging, v.dragMoved = false, true, false
+	v.clickOK, v.clickRow = false, i
+	if t, ok := v.tokenAt(m, h); ok {
+		v.clickOK, v.clickCol = true, t.Start
+	}
+	return nil
+}
+
+// request is the lookup for token t in the file on screen.
+func (v *viewer) request(t codeview.Token) app.DefRequest {
+	return app.DefRequest{Path: v.path, Word: t.Word, Qual: t.Qual}
+}
+
+// tokenAt is the identifier under a mouse position, if any.
+func (v *viewer) tokenAt(m tea.Mouse, h app.Host) (codeview.Token, bool) {
+	i, ok := v.bodyLine(m, h)
+	if !ok {
+		return codeview.Token{}, false
+	}
+	markup, ok := v.line(i)
+	if !ok {
+		return codeview.Token{}, false
+	}
+	x0 := 0
+	if g, ok := h.(app.Geometry); ok {
+		x0, _, _, _ = g.PanelRect()
+	}
+	col := m.X - x0 - codeview.GutterWidth(v.total)
+	if col < 0 {
+		return codeview.Token{}, false
+	}
+	return codeview.TokenAt(codeview.Plain(markup), col)
+}
+
+// WantsMotion implements app.Hoverer: the viewer underlines under the pointer,
+// so it needs motion reports with no button held.
+func (v *viewer) WantsMotion() bool { return v.loaded && v.err == "" }
+
+// Hover implements app.Hoverer. While alt or ctrl is held, the word under the
+// pointer is underlined as the place a click opens; otherwise nothing is. It
+// asks the engine nothing and reports a change only when the word changes.
+func (v *viewer) Hover(m tea.Mouse, h app.Host) bool {
+	var want *codeview.Underline
+	if m.Mod&app.DefMod != 0 && v.WantsMotion() && !v.dragging {
+		if i, ok := v.bodyLine(m, h); ok {
+			if t, ok := v.tokenAt(m, h); ok {
+				want = &codeview.Underline{Line: i, Start: t.Start, End: t.End}
+			}
+		}
+	}
+	if (v.hover == nil) == (want == nil) && (want == nil || *v.hover == *want) {
+		return false
+	}
+	v.hover = want
+	return true
+}
+
+// defKey opens the definition of the word on the cursor line, whose markup
+// is given: the word last clicked on that line, else the line's first call.
+func (v *viewer) defKey(h app.Host, markup string) tea.Cmd {
+	text := codeview.Plain(markup)
+	var t codeview.Token
+	found := false
+	if v.clickOK && v.clickRow == v.cur {
+		t, found = codeview.TokenAt(text, v.clickCol)
+	}
+	if !found {
+		t, found = codeview.Primary(text)
+	}
+	if !found {
+		return app.Notify("no name on this line to look up")
+	}
+	return v.lookup(h, t)
+}
+
+// lookupDone removes the "looking up" notice once the answer is in.
+func (v *viewer) lookupDone() {
+	if strings.HasPrefix(v.notice, "looking up ") {
+		v.notice = ""
+	}
+}
+
+// lookup asks for the definition of t, from this file.
+func (v *viewer) lookup(h app.Host, t codeview.Token) tea.Cmd {
+	v.notice = "looking up " + t.Word + "…"
+	return v.hb.lookup(h, v.request(t), true)
 }
 
 // drag extends the selection while the button is held, scrolling when the
@@ -402,7 +555,7 @@ func (v *viewer) View(width, height int, th theme.Theme) []string {
 		lo, hi, sel := v.selRange()
 		rows = append(rows, codeview.Render(codeview.Params{
 			Width: width, Height: body, Total: v.total, Scroll: v.top, Cursor: v.cur,
-			Sel: sel, SelLo: lo, SelHi: hi, Line: v.line,
+			Sel: sel, SelLo: lo, SelHi: hi, Line: v.line, Underline: v.hover,
 		}, th)...)
 	}
 	return append(rows, v.footer(width, th))
@@ -450,7 +603,7 @@ func (v *viewer) title(width int, th theme.Theme) string {
 }
 
 func (v *viewer) footer(width int, th theme.Theme) string {
-	hints := " esc back · V select · e edit · ⌘P files · ⌘⇧F search"
+	hints := " esc back · V select · e edit · gd or alt+click definition · ⌘P files · ⌘⇧F search"
 	right, fg := "", th.Mauve
 	sel := v.Selection()
 	switch {
@@ -472,4 +625,5 @@ var (
 	_ app.Panel             = (*viewer)(nil)
 	_ app.Fullscreen        = (*viewer)(nil)
 	_ app.SelectionProvider = (*viewer)(nil)
+	_ app.Hoverer           = (*viewer)(nil)
 )

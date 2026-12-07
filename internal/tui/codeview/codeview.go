@@ -135,6 +135,15 @@ type Params struct {
 	SelLo, SelHi int
 	// Line returns line i's markup; ok is false while it is not loaded yet.
 	Line func(i int) (markup string, ok bool)
+	// Underline, when set, underlines display columns Start..End (exclusive)
+	// of the text of line Underline.Line: the word that can be opened.
+	Underline *Underline
+}
+
+// Underline marks one word of one line.
+type Underline struct {
+	Line       int // 0-based line
+	Start, End int // display columns in the text, End exclusive
 }
 
 // GutterWidth is the width of the line-number column for a file of total
@@ -166,7 +175,11 @@ func Render(p Params, th theme.Theme) []string {
 		head := theme.Paint(" "+strings.Repeat(" ", g-2-len(num))+num+" ", numFg, bg, i == p.Cursor)
 		var body string
 		if markup, ok := p.Line(i); ok {
-			body = lineBody(Parse(markup), p.Width-g, bg, th)
+			ul := [2]int{}
+			if u := p.Underline; u != nil && u.Line == i {
+				ul = [2]int{u.Start, u.End}
+			}
+			body = lineBody(Parse(markup), p.Width-g, bg, th, ul)
 		} else {
 			body = theme.Paint(pad("…", p.Width-g), th.Overlay, bg, false)
 		}
@@ -182,7 +195,7 @@ func pad(s string, w int) string {
 // lineBody paints spans into exactly width cells: tabs expanded, other
 // control characters dropped, long lines cut with an ellipsis, short ones
 // padded with the background.
-func lineBody(spans []Span, width int, bg color.Color, th theme.Theme) string {
+func lineBody(spans []Span, width int, bg color.Color, th theme.Theme, ul [2]int) string {
 	if width <= 0 {
 		return ""
 	}
@@ -194,6 +207,20 @@ func lineBody(spans []Span, width int, bg color.Color, th theme.Theme) string {
 			break
 		}
 		var run strings.Builder
+		under := false
+		// flush paints the gathered run, underlined when it lies in the
+		// marked word, so a click target is underlined cell for cell.
+		flush := func() {
+			if run.Len() == 0 {
+				return
+			}
+			if under {
+				sb.WriteString(theme.PaintUnderline(run.String(), ClassColor(s.Class, th), bg, false))
+			} else {
+				sb.WriteString(theme.Paint(run.String(), ClassColor(s.Class, th), bg, false))
+			}
+			run.Reset()
+		}
 		for _, r := range s.Text {
 			if r != '\t' && engine.IsControl(r) {
 				continue
@@ -210,12 +237,14 @@ func lineBody(spans []Span, width int, bg color.Color, th theme.Theme) string {
 				full = true
 				break
 			}
+			if u := col >= ul[0] && col < ul[1] && r != '\t'; u != under {
+				flush()
+				under = u
+			}
 			run.WriteString(ch)
 			col += w
 		}
-		if run.Len() > 0 {
-			sb.WriteString(theme.Paint(run.String(), ClassColor(s.Class, th), bg, false))
-		}
+		flush()
 	}
 	if full {
 		// Trade the last cell for an ellipsis so cut lines are visibly cut.

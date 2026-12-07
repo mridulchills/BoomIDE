@@ -121,6 +121,7 @@ type Model struct {
 
 	navState
 	graphState
+	defState
 }
 
 // New builds the model for cfg.
@@ -139,7 +140,7 @@ func New(cfg Config) *Model {
 	if m.cfg.PollInterval == 0 {
 		m.cfg.PollInterval = defaultPoll
 	}
-	help := &helpPanel{keys: m.keys}
+	help := &helpPanel{keys: m.keys, defs: cfg.GoToDef != nil}
 	m.panels[help.ID()] = help
 	for _, p := range cfg.Panels {
 		m.panels[p.ID()] = p
@@ -319,7 +320,11 @@ func (m *Model) update(msg tea.Msg) tea.Cmd {
 	case tea.MouseClickMsg:
 		return m.click(msg.Mouse())
 	case tea.MouseMotionMsg:
-		m.drag(msg.Mouse())
+		if ev := msg.Mouse(); ev.Button == tea.MouseNone {
+			m.hoverMotion(ev)
+		} else {
+			m.drag(ev)
+		}
 	case tea.MouseReleaseMsg:
 		m.release()
 	case tea.MouseWheelMsg:

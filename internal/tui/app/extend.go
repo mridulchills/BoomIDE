@@ -71,4 +71,8 @@ type Config struct {
 	// OpenCommit opens a commit chosen in the graph: its files and diffs in
 	// the file list. The git feature installs it.
 	OpenCommit func(h Host, c engine.Commit) tea.Cmd
+	// GoToDef opens the definition of a word the reviewer alt+clicked,
+	// ctrl+clicked or asked for with gd in the diff. Nil turns the gestures
+	// off. The navigation feature installs it.
+	GoToDef DefFunc
 }

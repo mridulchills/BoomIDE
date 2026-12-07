@@ -25,6 +25,13 @@ type NavFake struct {
 	Indexing    bool
 	FindQueries []string // every query Find received, in order
 	FileCalls   [][2]int // start, count of every File call
+
+	// Defs answers Definition: the key is "Word" or "Qual.Word"; the
+	// qualified form is tried first. DefQueries records every call.
+	Defs       map[string]DefResponse
+	DefErr     error
+	DefDelay   time.Duration
+	DefQueries []DefQuery
 }
 
 // NewNavFake returns a NavFake serving files.
@@ -149,4 +156,41 @@ func (f *NavFake) File(_ context.Context, path string, start, count int) (FileCh
 	return FileChunk{Path: path, Total: len(lines), Start: start, Lines: append([]string(nil), lines[start:end]...), Raw: raw}, nil
 }
 
-var _ Navigator = (*NavFake)(nil)
+// DefCalls returns a copy of every DefQuery received so far.
+func (f *NavFake) DefCalls() []DefQuery {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]DefQuery(nil), f.DefQueries...)
+}
+
+// FileCallCount is how many File calls were made so far.
+func (f *NavFake) FileCallCount() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return len(f.FileCalls)
+}
+
+// Definition implements Definer from the Defs table.
+func (f *NavFake) Definition(ctx context.Context, q DefQuery) (DefResponse, error) {
+	f.mu.Lock()
+	f.DefQueries = append(f.DefQueries, q)
+	err, delay := f.DefErr, f.DefDelay
+	r, ok := f.Defs[q.Qual+"."+q.Word]
+	if !ok {
+		r = f.Defs[q.Word]
+	}
+	f.mu.Unlock()
+	if delay > 0 {
+		select {
+		case <-time.After(delay):
+		case <-ctx.Done():
+			return DefResponse{}, ctx.Err()
+		}
+	}
+	return r, err
+}
+
+var (
+	_ Navigator = (*NavFake)(nil)
+	_ Definer   = (*NavFake)(nil)
+)

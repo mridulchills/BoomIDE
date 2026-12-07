@@ -92,3 +92,36 @@ type Navigator interface {
 	// File returns count lines of path starting at line index start.
 	File(ctx context.Context, path string, start, count int) (FileChunk, error)
 }
+
+// DefQuery asks where a name is defined. Path is the workspace file the name
+// was clicked in, so the engine can rank by what that file imports and where
+// it lives; Qual is the identifier written before a dot (`pkg` in `pkg.Name`),
+// when there is one.
+type DefQuery struct {
+	Path string
+	Word string
+	Qual string
+}
+
+// Definition is one place a name is declared.
+type Definition struct {
+	Path string
+	Line int    // 1-based
+	Text string // the declaring line, trimmed
+}
+
+// DefResponse lists the candidates best first.
+type DefResponse struct {
+	Defs []Definition
+	// External names the package a qualified name belongs to when that
+	// package is not part of the workspace (the standard library, a
+	// dependency): there is nothing to open and nothing was guessed.
+	External string
+}
+
+// Definer is implemented by an engine that can answer go-to-definition from
+// its index alone. It is separate from Navigator so an engine without it
+// still serves everything else; callers check for it with a type assertion.
+type Definer interface {
+	Definition(ctx context.Context, q DefQuery) (DefResponse, error)
+}

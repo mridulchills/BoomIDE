@@ -32,7 +32,9 @@ func Run(o Options) error {
 	model := app.New(o.App)
 	defer model.Close()
 
-	opts := []tea.ProgramOption{}
+	// Motion with no button held is only reported on screens that follow the
+	// pointer; the filter drops the reports that would change nothing.
+	opts := []tea.ProgramOption{tea.WithFilter(app.MotionFilter)}
 	if o.In != nil {
 		opts = append(opts, tea.WithInput(o.In))
 	}

@@ -97,6 +97,14 @@ func (s *Switch) File(ctx context.Context, path string, start, count int) (FileC
 	return n.File(ctx, path, start, count)
 }
 
+// Definition implements Definer by forwarding to the current client.
+func (s *Switch) Definition(ctx context.Context, q DefQuery) (DefResponse, error) {
+	if d, ok := s.Current().(Definer); ok {
+		return d.Definition(ctx, q)
+	}
+	return DefResponse{}, errNoNav
+}
+
 // Subscribe implements Client. The first subscription failure is returned
 // as an error, as the underlying client reports it; a failure after a Swap
 // arrives on the stream, which stays open until ctx ends.

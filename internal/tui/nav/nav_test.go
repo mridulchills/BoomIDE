@@ -36,7 +36,7 @@ func TestInstallRegistersKeysAndHelp(t *testing.T) {
 		h.send(keyMsg("j"))
 	}
 	h.settle()
-	for _, want := range []string{"File finder and search", "Results (after tab)", "Search options", "File viewer", "toggle regular expression", "start / end line selection"} {
+	for _, want := range []string{"Results (after tab)", "Search options", "File viewer", "toggle regular expression", "start / end line selection"} {
 		h.must(want)
 	}
 }
@@ -46,7 +46,7 @@ func TestInstallKeepsExistingConfig(t *testing.T) {
 	called := false
 	cfg := app.Config{Keys: keys, Actions: map[keymap.Action]app.ActionFunc{"x": func(app.Host) tea.Cmd { called = true; return nil }}, Panels: nil}
 	Install(&cfg, engine.NewNavFake(nil))
-	if cfg.Keys != keys || len(cfg.Panels) != 3 || cfg.Actions["x"] == nil || cfg.Actions[ActFinder] == nil {
+	if cfg.Keys != keys || len(cfg.Panels) != 4 || cfg.Actions["x"] == nil || cfg.Actions[ActFinder] == nil {
 		t.Fatalf("config = %+v", cfg)
 	}
 	cfg.Actions["x"](nil)

@@ -19,7 +19,12 @@ import (
 func (m *Model) View() tea.View {
 	v := tea.NewView(m.render())
 	v.AltScreen = true
+	// Motion with no button held is only asked for where something follows
+	// the pointer; everywhere else the cheaper button-held mode is enough.
 	v.MouseMode = tea.MouseModeCellMotion
+	if m.wantsMotion() {
+		v.MouseMode = tea.MouseModeAllMotion
+	}
 	v.BackgroundColor = m.th.Base
 	v.ForegroundColor = m.th.Text
 	v.WindowTitle = "BoomIDE " + m.meta.Name

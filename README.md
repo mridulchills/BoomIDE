@@ -122,6 +122,10 @@ See [docs/internals/terminal-ui.md](docs/internals/terminal-ui.md).
 Inside herdr, `px0 herdr toggle` opens it beside a coding agent, and `a` types the
 pane. `Cmd+P` opens any file by fuzzy name, `Cmd+Shift+F` searches the whole
 workspace, `o` views the current file and `e` edits it in Neovim (`nvim`).
+`alt+click` or `ctrl+click` a word in the viewer or the diff (or press `gd` on a
+line) opens its definition; hold alt or ctrl and move the pointer to underline
+what a click opens. `cmd+click` cannot work in a terminal, which never reports
+the cmd key with the mouse. `esc` walks back through the jumps.
 Press `?` for the keys; see [docs/internals/terminal-ui.md](docs/internals/terminal-ui.md).
 Inside herdr, `boomide herdr toggle` opens it beside a coding agent, and `a` types the
 selected code plus a comment into that agent's prompt.

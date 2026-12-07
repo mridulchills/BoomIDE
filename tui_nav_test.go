@@ -3,15 +3,23 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
+	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
+
+	"px0/internal/tui/app"
 	"px0/internal/tui/codeview"
 	"px0/internal/tui/engine"
+	"px0/internal/tui/nav"
 )
 
 // TestTUINavigationOverHTTP drives the real engine through the navigation
@@ -269,4 +277,122 @@ func TestTUINavigationFollowsThePullRequestEngine(t *testing.T) {
 	if m, err := sw.Meta(ctx); err != nil || m.Root != local {
 		t.Errorf("root after the pull request closed = %q, %v; want %q", m.Root, err, local)
 	}
+}
+
+// screenRecorder wraps the app model and keeps the latest screen and mouse
+// mode, so a test that feeds real input bytes to a real program can read what
+// the user would see.
+type screenRecorder struct {
+	inner tea.Model
+	mu    sync.Mutex
+	text  string
+	modes map[tea.MouseMode]bool
+}
+
+func (r *screenRecorder) Init() tea.Cmd { return r.inner.Init() }
+
+func (r *screenRecorder) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	var cmd tea.Cmd
+	r.inner, cmd = r.inner.Update(msg)
+	v := r.inner.View()
+	r.mu.Lock()
+	r.text = ansi.Strip(v.Content)
+	r.modes[v.MouseMode] = true
+	r.mu.Unlock()
+	return r, cmd
+}
+
+func (r *screenRecorder) View() tea.View { return r.inner.View() }
+
+func (r *screenRecorder) screen() string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.text
+}
+
+// TestTUIAltClickEndToEnd runs the whole terminal UI on a real engine and
+// feeds it the bytes a terminal sends: the key `o`, then an alt+click as an SGR
+// mouse report with the alt bit set. The click must open the definition in a
+// file the clicked file imports, and the UI must have asked the terminal for
+// all-motion reports for the viewer.
+func TestTUIAltClickEndToEnd(t *testing.T) {
+	root := tuiRepo(t)
+	write := func(rel, body string) {
+		p := filepath.Join(root, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	git := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-C", root, "-c", "user.email=t@t", "-c", "user.name=t"}, args...)...)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	write("go.mod", "module example.com/e2e\n\ngo 1.22\n")
+	write("util/util.go", "package util\n\nfunc Other() {}\n\n// Helper is what main calls.\nfunc Helper() {}\n")
+	write("main.go", "package main\n\nimport \"example.com/e2e/util\"\n\nfunc main() {\n\tutil.Other()\n}\n")
+	git("add", "-A")
+	git("commit", "-q", "-m", "go")
+	write("main.go", "package main\n\nimport \"example.com/e2e/util\"\n\nfunc main() {\n\tutil.Helper()\n}\n")
+
+	base, stop, err := startTUIEngine(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stop()
+	sw := engine.NewSwitch(engine.NewHTTP(base, nil))
+	cfg := app.Config{Engine: sw, PollInterval: -1}
+	nav.Install(&cfg, sw)
+
+	m := app.New(cfg)
+	defer m.Close()
+	rec := &screenRecorder{inner: m, modes: map[tea.MouseMode]bool{}}
+	pr, pw := io.Pipe()
+	prog := tea.NewProgram(rec, tea.WithInput(pr), tea.WithOutput(io.Discard), tea.WithoutRenderer(),
+		tea.WithWindowSize(120, 30), tea.WithFilter(app.MotionFilter))
+	done := make(chan error, 1)
+	go func() { _, err := prog.Run(); done <- err }()
+	defer func() {
+		pw.Write([]byte("\x03"))
+		select {
+		case <-done:
+		case <-time.After(5 * time.Second):
+			t.Error("the UI did not quit")
+		}
+	}()
+	waitOut := func(substr string) {
+		t.Helper()
+		deadline := time.Now().Add(15 * time.Second)
+		for !strings.Contains(rec.screen(), substr) {
+			if time.Now().After(deadline) {
+				t.Fatalf("screen never showed %q:\n%s", substr, rec.screen())
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+	}
+
+	waitOut("util.Helper()") // the diff of main.go is on screen
+	rec.mu.Lock()
+	diffMode := rec.modes[tea.MouseModeAllMotion]
+	rec.mu.Unlock()
+	if !diffMode {
+		t.Error("the diff screen never asked for all-motion mouse reports")
+	}
+	pw.Write([]byte("o"))
+	waitOut("8 lines") // the viewer's title
+	// Row 6 of the file is line 6: title row 0, then lines from row 1. The
+	// gutter is 3 wide and the tab is 4: "Helper" starts at column 3+9. SGR
+	// coordinates count from 1; button 0 plus 8 is a left press with alt.
+	x, y := 3+10, 6
+	pw.Write([]byte(fmt.Sprintf("\x1b[<8;%d;%dM\x1b[<8;%d;%dm", x+1, y+1, x+1, y+1)))
+	waitOut("util/util.go") // the viewer is on the definition's file
+	waitOut("Ln 6/7")       // at the line of func Helper
+	// esc goes back to main.go where the click was.
+	pw.Write([]byte("\x1b"))
+	waitOut("Ln 6/8")
 }

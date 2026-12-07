@@ -132,6 +132,44 @@ func (h *HTTP) File(ctx context.Context, path string, start, count int) (FileChu
 	return FileChunk{Path: r.Path, Lang: r.Lang, Total: r.Total, Start: r.Start, Lines: r.Lines, Raw: r.Raw, Deleted: r.Deleted, Image: r.Image}, nil
 }
 
+// Definition implements Definer over /api/def with the clicked file, so the
+// engine ranks by imports and location.
+func (h *HTTP) Definition(ctx context.Context, q DefQuery) (DefResponse, error) {
+	v := url.Values{"sym": {q.Word}, "from": {q.Path}}
+	if q.Qual != "" {
+		v.Set("qual", q.Qual)
+	}
+	body, status, err := h.navGet(ctx, "/api/def", v)
+	if err != nil {
+		return DefResponse{}, err
+	}
+	if status != http.StatusOK {
+		return DefResponse{}, &StatusError{Path: "/api/def", Status: status, Msg: bodyErrorText(body)}
+	}
+	var r struct {
+		Defs []struct {
+			Path string `json:"path"`
+			Line int    `json:"line"`
+			Pre  string `json:"pre"`
+			Mid  string `json:"mid"`
+			Post string `json:"post"`
+		} `json:"defs"`
+		Scope string `json:"scope"`
+		Note  string `json:"note"`
+	}
+	if err := json.Unmarshal(body, &r); err != nil {
+		return DefResponse{}, err
+	}
+	out := DefResponse{}
+	if r.Scope == "external" {
+		out.External = r.Note
+	}
+	for _, d := range r.Defs {
+		out.Defs = append(out.Defs, Definition{Path: d.Path, Line: d.Line, Text: d.Pre + d.Mid + d.Post})
+	}
+	return out, nil
+}
+
 // StatusError is an engine answer other than success.
 type StatusError struct {
 	Path   string
@@ -143,4 +181,7 @@ func (e *StatusError) Error() string {
 	return "engine " + e.Path + ": " + strconv.Itoa(e.Status) + " " + e.Msg
 }
 
-var _ Navigator = (*HTTP)(nil)
+var (
+	_ Navigator = (*HTTP)(nil)
+	_ Definer   = (*HTTP)(nil)
+)
