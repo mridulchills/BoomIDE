@@ -688,7 +688,13 @@ func (ix *Index) UpdateGitStatus() (count int, files []string, changed bool, sta
 
 	base := ix.DiffBase()
 	head := ix.PRHead()
-	gs, sg, pt, ys := gitStatusAndStagedAgainst(ix.root, base, head)
+	gs, sg, pt, ys, ran := gitStatusRun(ix.root, base, head)
+	if !ran {
+		// git failed (a transient error under load, say). Keep what is shown:
+		// reporting an empty tree here would hide every uncommitted change until
+		// the next poll.
+		return ix.keptGitStatus()
+	}
 	if gs == nil {
 		gs = map[string]string{}
 	}
@@ -790,6 +796,24 @@ func (ix *Index) UpdateGitStatus() (count int, files []string, changed bool, sta
 	resFiles := make([]string, len(ix.gitFiles))
 	copy(resFiles, ix.gitFiles)
 	return ix.gitChanges, resFiles, true, gs, newDirtyDirs, sg, ys, newYourDirtyDirs
+}
+
+// keptGitStatus returns the git state UpdateGitStatus last stored, as an
+// unchanged result.
+func (ix *Index) keptGitStatus() (count int, files []string, changed bool, statuses map[string]string, dirtyDirs map[string]bool, staged map[string]bool, yourStatuses map[string]string, yourDirtyDirs map[string]bool) {
+	ix.mu.RLock()
+	defer ix.mu.RUnlock()
+	dirtyDirs, yourDirtyDirs, _ = computeDirtyState(ix.gitStatusMap, ix.gitYourStatusMap)
+	files = append([]string(nil), ix.gitFiles...)
+	return ix.gitChanges, files, false, copyMap(ix.gitStatusMap), dirtyDirs, copyMap(ix.gitStagedMap), copyMap(ix.gitYourStatusMap), yourDirtyDirs
+}
+
+func copyMap[V any](m map[string]V) map[string]V {
+	out := make(map[string]V, len(m))
+	for k, v := range m {
+		out[k] = v
+	}
+	return out
 }
 
 // TouchPath incrementally inserts or updates a single relative file or directory
