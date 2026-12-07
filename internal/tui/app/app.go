@@ -250,10 +250,27 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, m.key(k)
 	}
 	cmd := m.update(msg)
-	if m.panel != nil {
+	if m.panel != nil && m.panelWants(msg) {
 		cmd = tea.Batch(cmd, m.panel.Update(msg, m))
 	}
 	return m, cmd
+}
+
+// panelWants reports whether the open panel should see msg. A panel in the
+// diff pane sees the mouse only over its pane (and any button-held motion and
+// the release, so a drag that started there ends there); the file list and
+// the branch graph around it are the app's.
+func (m *Model) panelWants(msg tea.Msg) bool {
+	if !m.paneOpen() {
+		return true
+	}
+	switch msg := msg.(type) {
+	case tea.MouseClickMsg:
+		return m.inPane(msg.X, msg.Y)
+	case tea.MouseWheelMsg:
+		return m.inPane(msg.X, msg.Y)
+	}
+	return true
 }
 
 func (m *Model) update(msg tea.Msg) tea.Cmd {

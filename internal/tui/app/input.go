@@ -26,7 +26,18 @@ func (m *Model) key(msg tea.KeyPressMsg) tea.Cmd {
 		if k == "ctrl+c" {
 			return m.run(keymap.Quit)
 		}
-		return m.panel.Update(msg, m)
+		if !m.paneOpen() {
+			return m.panel.Update(msg, m)
+		}
+		// A panel in the diff pane owns the keyboard while the diff pane has
+		// focus, except for the focus and layout keys. With focus on the file
+		// list or the branch graph the keys are the app's own.
+		if m.focus == keymap.Diff {
+			if act, ok := m.keys.Lookup(m.focus, k); ok && frameAction(act) {
+				return m.run(act)
+			}
+			return m.panel.Update(msg, m)
+		}
 	}
 	if g != nil && k == "d" && m.focus == keymap.Diff && m.cfg.GoToDef != nil {
 		// gd: g already jumped to the top; undo that and open the definition.
@@ -203,10 +214,14 @@ func (m *Model) diffParams() diffview.Params {
 }
 
 func (m *Model) click(ev tea.Mouse) tea.Cmd {
-	if m.panel != nil || ev.Button != tea.MouseLeft {
+	if ev.Button != tea.MouseLeft || (m.panel != nil && !m.paneOpen()) {
 		return nil
 	}
 	m.hover = nil
+	if m.paneOpen() && m.inPane(ev.X, ev.Y) {
+		m.focus = keymap.Diff // the panel handles the click itself
+		return nil
+	}
 	switch {
 	case m.lay.onListDivider(ev.X, ev.Y):
 		m.divDrag = listDivider
@@ -295,8 +310,8 @@ func (m *Model) release() {
 }
 
 func (m *Model) wheel(ev tea.Mouse) {
-	if m.panel != nil {
-		return
+	if m.panel != nil && (!m.paneOpen() || m.inPane(ev.X, ev.Y)) {
+		return // the panel scrolls itself
 	}
 	m.hover = nil
 	d := wheelStep
@@ -350,10 +365,14 @@ func (m *Model) Current() (engine.Change, bool) {
 // Snapshot implements Host.
 func (m *Model) Snapshot() engine.Snapshot { return m.snap }
 
-// OpenPanel implements Host.
+// OpenPanel implements Host. A panel that draws in the diff pane takes the
+// focus.
 func (m *Model) OpenPanel(id string) {
 	if p, ok := m.panels[id]; ok {
 		m.panel = p
+		if m.paneOpen() {
+			m.focus = keymap.Diff
+		}
 	}
 }
 

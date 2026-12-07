@@ -385,10 +385,18 @@ func TestTUIAltClickEndToEnd(t *testing.T) {
 	}
 	pw.Write([]byte("o"))
 	waitOut("8 lines") // the viewer's title
-	// Row 6 of the file is line 6: title row 0, then lines from row 1. The
-	// gutter is 3 wide and the tab is 4: "Helper" starts at column 3+9. SGR
-	// coordinates count from 1; button 0 plus 8 is a left press with alt.
-	x, y := 3+10, 6
+	// The viewer sits in the diff pane, beside the file list: find "Helper" on
+	// the screen. SGR coordinates count from 1; button 0 plus 8 is a left press
+	// with alt.
+	x, y := -1, -1
+	for row, line := range strings.Split(rec.screen(), "\n") {
+		if i := strings.Index(line, "Helper()"); i >= 0 && strings.Contains(line, "│") {
+			x, y = len([]rune(line[:i]))+1, row
+		}
+	}
+	if x < 0 {
+		t.Fatalf("no Helper() on screen:\n%s", rec.screen())
+	}
 	pw.Write([]byte(fmt.Sprintf("\x1b[<8;%d;%dM\x1b[<8;%d;%dm", x+1, y+1, x+1, y+1)))
 	waitOut("util/util.go") // the viewer is on the definition's file
 	waitOut("Ln 6/7")       // at the line of func Helper

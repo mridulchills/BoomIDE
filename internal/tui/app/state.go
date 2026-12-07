@@ -49,6 +49,9 @@ func (m *Model) applySnapshot(s engine.Snapshot) tea.Cmd {
 
 // open selects the file at item index i and asks for its diff.
 func (m *Model) open(i int) tea.Cmd {
+	if m.paneOpen() {
+		m.panel = nil // a file chosen in the list replaces what the pane shows
+	}
 	m.cursor = i
 	m.fScroll = filelist.EnsureVisible(m.items, m.fScroll, i, m.listHeight())
 	k := m.items[i].Change.Key()

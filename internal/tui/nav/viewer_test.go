@@ -54,7 +54,7 @@ func TestViewerScrollingAndCursor(t *testing.T) {
 	h.press("k", "up")
 	h.must("Ln 2/120")
 	h.press("ctrl+d")
-	h.must("Ln 21/120")
+	h.must("Ln 20/120") // half of the 36 text rows of the pane
 	h.press("ctrl+u")
 	h.press("pgdown")
 	h.press("space")
@@ -123,11 +123,11 @@ func TestViewerSelectionAcrossChunksHasEveryLine(t *testing.T) {
 	h.openViewer("big.txt", 990)
 	h.must("Ln 990/3500")
 	h.press("V", "pgdown", "pgdown", "pgdown")
-	if got, want := h.m.Selection(), selOf("big.txt", 990, 1101); got != want {
+	if got, want := h.m.Selection(), selOf("big.txt", 990, 1095); got != want {
 		t.Fatalf("selection = %d-%d (%d text lines), want %d-%d", got.StartLine, got.EndLine,
 			strings.Count(got.Text, "\n")+1, want.StartLine, want.EndLine)
 	}
-	h.must("big.txt:990-1101 (112 lines)")
+	h.must("big.txt:990-1095 (106 lines)")
 
 	// Jumping to the end skips the chunk in between: the selection stops at
 	// the lines it has instead of claiming lines it never read.
@@ -187,45 +187,46 @@ func TestViewerMouse(t *testing.T) {
 	h := newHarness(t, projectFiles())
 	h.start(140, 40)
 	h.openViewer("src/main.go", 1)
+	x0, y0, _, _ := h.m.PanelRect() // the viewer sits in the diff pane
 	h.must("Ln 1/120")
-	h.mouse(tea.MouseWheelMsg{X: 10, Y: 10, Button: tea.MouseWheelDown})
-	h.mouse(tea.MouseWheelMsg{X: 10, Y: 10, Button: tea.MouseWheelDown})
+	h.mouse(tea.MouseWheelMsg{X: x0 + 10, Y: y0 + 10, Button: tea.MouseWheelDown})
+	h.mouse(tea.MouseWheelMsg{X: x0 + 10, Y: y0 + 10, Button: tea.MouseWheelDown})
 	h.mustNot("   1 package main")
 	h.must("Ln 7/120") // the cursor follows the window
-	h.mouse(tea.MouseWheelMsg{X: 10, Y: 10, Button: tea.MouseWheelUp})
-	h.mouse(tea.MouseWheelMsg{X: 10, Y: 10, Button: tea.MouseWheelLeft}) // ignored
-	h.mouse(tea.MouseWheelMsg{X: 10, Y: 10, Button: tea.MouseWheelUp})
+	h.mouse(tea.MouseWheelMsg{X: x0 + 10, Y: y0 + 10, Button: tea.MouseWheelUp})
+	h.mouse(tea.MouseWheelMsg{X: x0 + 10, Y: y0 + 10, Button: tea.MouseWheelLeft}) // ignored
+	h.mouse(tea.MouseWheelMsg{X: x0 + 10, Y: y0 + 10, Button: tea.MouseWheelUp})
 	h.must("package main")
 
 	// Click puts the cursor on a line; a plain click makes no selection.
-	h.mouse(tea.MouseClickMsg{X: 20, Y: 6, Button: tea.MouseLeft}) // row 5 of the text = line 5
-	h.mouse(tea.MouseReleaseMsg{X: 20, Y: 6, Button: tea.MouseLeft})
+	h.mouse(tea.MouseClickMsg{X: x0 + 20, Y: y0 + 6, Button: tea.MouseLeft}) // row 5 of the text = line 5
+	h.mouse(tea.MouseReleaseMsg{X: x0 + 20, Y: y0 + 6, Button: tea.MouseLeft})
 	h.must("Ln 6/120")
 	if !h.m.Selection().Empty() {
 		t.Error("a click should not select")
 	}
 	// Drag selects a range.
-	h.mouse(tea.MouseClickMsg{X: 20, Y: 4, Button: tea.MouseLeft})
-	h.mouse(tea.MouseMotionMsg{X: 20, Y: 8, Button: tea.MouseLeft})
-	h.mouse(tea.MouseReleaseMsg{X: 20, Y: 8, Button: tea.MouseLeft})
+	h.mouse(tea.MouseClickMsg{X: x0 + 20, Y: y0 + 4, Button: tea.MouseLeft})
+	h.mouse(tea.MouseMotionMsg{X: x0 + 20, Y: y0 + 8, Button: tea.MouseLeft})
+	h.mouse(tea.MouseReleaseMsg{X: x0 + 20, Y: y0 + 8, Button: tea.MouseLeft})
 	if s := h.m.Selection(); s.StartLine != 4 || s.EndLine != 8 {
 		t.Errorf("drag selection = %+v", s)
 	}
 	// Dragging past the bottom edge scrolls and keeps extending.
-	h.mouse(tea.MouseClickMsg{X: 20, Y: 38, Button: tea.MouseLeft})
-	h.mouse(tea.MouseMotionMsg{X: 20, Y: 39, Button: tea.MouseLeft})
-	h.mouse(tea.MouseMotionMsg{X: 20, Y: 40, Button: tea.MouseLeft})
-	h.mouse(tea.MouseMotionMsg{X: 20, Y: 0, Button: tea.MouseLeft})
-	h.mouse(tea.MouseReleaseMsg{X: 20, Y: 0, Button: tea.MouseLeft})
+	h.mouse(tea.MouseClickMsg{X: x0 + 20, Y: y0 + 37, Button: tea.MouseLeft})
+	h.mouse(tea.MouseMotionMsg{X: x0 + 20, Y: y0 + 38, Button: tea.MouseLeft})
+	h.mouse(tea.MouseMotionMsg{X: x0 + 20, Y: y0 + 39, Button: tea.MouseLeft})
+	h.mouse(tea.MouseMotionMsg{X: x0 + 20, Y: 0, Button: tea.MouseLeft})
+	h.mouse(tea.MouseReleaseMsg{X: x0 + 20, Y: 0, Button: tea.MouseLeft})
 	if h.m.Selection().Empty() {
 		t.Error("edge drag should leave a selection")
 	}
 	// Clicks off the text, right clicks and stray motion do nothing.
 	before := h.m.Selection()
-	h.mouse(tea.MouseClickMsg{X: 20, Y: 0, Button: tea.MouseLeft}) // title row
-	h.mouse(tea.MouseMotionMsg{X: 20, Y: 5, Button: tea.MouseLeft})
-	h.mouse(tea.MouseReleaseMsg{X: 20, Y: 5, Button: tea.MouseLeft})
-	h.mouse(tea.MouseClickMsg{X: 20, Y: 5, Button: tea.MouseRight})
+	h.mouse(tea.MouseClickMsg{X: x0 + 20, Y: 0, Button: tea.MouseLeft}) // title row
+	h.mouse(tea.MouseMotionMsg{X: x0 + 20, Y: y0 + 5, Button: tea.MouseLeft})
+	h.mouse(tea.MouseReleaseMsg{X: x0 + 20, Y: y0 + 5, Button: tea.MouseLeft})
+	h.mouse(tea.MouseClickMsg{X: x0 + 20, Y: y0 + 5, Button: tea.MouseRight})
 	if h.m.Selection() != before {
 		t.Error("stray mouse input changed the selection")
 	}

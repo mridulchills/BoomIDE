@@ -31,6 +31,9 @@ func newDefPicker(hb *hub) *defPicker { return &defPicker{hb: hb, listH: defRows
 
 func (*defPicker) ID() string { return defsID }
 
+// InPane implements app.InPane: the picker is drawn in the diff pane.
+func (*defPicker) InPane() bool { return true }
+
 func (p *defPicker) show(word string, defs []engine.Definition, fromViewer bool) {
 	p.word, p.defs, p.fromViewer = word, defs, fromViewer
 	p.list.reset()
@@ -131,4 +134,7 @@ func defRow(d engine.Definition, width int, cursor bool, th theme.Theme) string 
 	return line + theme.Paint(strings.Repeat(" ", max(width-ansi.StringWidth(line), 0)), nil, bg, false)
 }
 
-var _ app.Panel = (*defPicker)(nil)
+var (
+	_ app.Panel  = (*defPicker)(nil)
+	_ app.InPane = (*defPicker)(nil)
+)
