@@ -737,3 +737,69 @@ func TestTUICommentKeyInAPullRequestDiff(t *testing.T) {
 		t.Fatalf("c opened the commit panel in a pull request diff:\n%s", screen)
 	}
 }
+
+// An agent edits and stages files in the folder BoomIDE watches, in a repository
+// with many files, and does not commit. The terminal UI's change stream must
+// carry both the staged and the unstaged changes while HEAD stays where it is,
+// without a key press or a commit moving anything.
+func TestTUIStreamShowsUncommittedChangesWithoutACommit(t *testing.T) {
+	e := newGitEnv(t)
+	for i := 0; i < 1500; i++ {
+		dir := fmt.Sprintf("pkg%d/sub%d", i%60, i%7)
+		if err := os.MkdirAll(filepath.Join(e.dir, dir), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		e.file(fmt.Sprintf("%s/f%d.go", dir, i), "package p\n")
+	}
+	e.git("add", "-A")
+	e.git("commit", "-q", "-m", "init")
+	head := strings.TrimSpace(e.git("rev-parse", "HEAD"))
+
+	c := e.client()
+	cx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	ch, err := c.Subscribe(cx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Let the engine finish indexing: it reports the clean tree first.
+	if _, err := c.Changes(cx); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(time.Second)
+
+	e.file("pkg1/sub1/f1.go", "package p\n// unstaged edit\n")
+	e.file("pkg2/sub2/f2.go", "package p\n// staged edit\n")
+	e.git("add", "pkg2/sub2/f2.go")
+	e.file("pkg3/sub3/staged_new.go", "package p\n")
+	e.git("add", "pkg3/sub3/staged_new.go")
+
+	want := map[engine.Change]bool{
+		{Path: "pkg1/sub1/f1.go", Group: engine.Unstaged, Status: "M"}:       true,
+		{Path: "pkg2/sub2/f2.go", Group: engine.Staged, Status: "M"}:         true,
+		{Path: "pkg3/sub3/staged_new.go", Group: engine.Staged, Status: "A"}: true,
+	}
+	deadline := time.After(8 * time.Second)
+	for {
+		select {
+		case u := <-ch:
+			if u.Err != nil {
+				continue
+			}
+			got := 0
+			for _, ch := range u.Snapshot.Changes {
+				if want[ch] {
+					got++
+				}
+			}
+			if got == len(want) {
+				if now := strings.TrimSpace(e.git("rev-parse", "HEAD")); now != head {
+					t.Fatalf("HEAD moved: %s -> %s", head, now)
+				}
+				return
+			}
+		case <-deadline:
+			t.Fatalf("uncommitted changes never reached the stream; HEAD still %s", head)
+		}
+	}
+}

@@ -21,6 +21,7 @@ type Item struct {
 	Group  engine.Group
 	Count  int           // headings only: files in the group
 	Title  string        // headings only: replaces the group's name when set
+	Note   string        // headings only: shown after the count when set
 	Change engine.Change // files only
 }
 
@@ -178,7 +179,11 @@ func header(it Item, width int, th theme.Theme) string {
 	if name == "" {
 		name = it.Group.String()
 	}
-	t := ansi.Truncate("▾ "+name+" "+strconv.Itoa(it.Count), width, "…")
+	text := "▾ " + name + " " + strconv.Itoa(it.Count)
+	if it.Note != "" {
+		text += " · " + it.Note
+	}
+	t := ansi.Truncate(text, width, "…")
 	return pad(theme.Paint(t, th.Lavender, th.Mantle, true), width, th.Mantle, th)
 }
 

@@ -146,13 +146,22 @@ func repoRelKey(info gitInfo, root string) func(string) (string, bool) {
 // and optionally overlays diffs against base and head (for PR review mode)
 // without spawning duplicate git status processes.
 func gitStatusAndStagedAgainst(root, base, head string) (status map[string]string, staged, partial map[string]bool, yourStatus map[string]string) {
+	status, staged, partial, yourStatus, _ = gitStatusRun(root, base, head)
+	return status, staged, partial, yourStatus
+}
+
+// gitStatusRun is gitStatusAndStagedAgainst that also says whether git status
+// ran. ok is false when it could not (no repository, or git failed), which a
+// caller must not read as "nothing changed": a clean tree answers ok with nil
+// maps.
+func gitStatusRun(root, base, head string) (status map[string]string, staged, partial map[string]bool, yourStatus map[string]string, ok bool) {
 	info := gitProbe(root)
 	if !info.ok {
-		return nil, nil, nil, nil
+		return nil, nil, nil, nil, false
 	}
 	out, err := gitCmdFor(info, root, "status", "--porcelain=v2", "-z", "-uall").Output()
 	if err != nil {
-		return nil, nil, nil, nil
+		return nil, nil, nil, nil, false
 	}
 	key := repoRelKey(info, root)
 
@@ -236,7 +245,7 @@ func gitStatusAndStagedAgainst(root, base, head string) (status map[string]strin
 	if len(partial) == 0 {
 		partial = nil
 	}
-	return status, staged, partial, yourStatus
+	return status, staged, partial, yourStatus, true
 }
 
 // gitStatusAgainst maps changed files relative to root against base.
@@ -1734,18 +1743,7 @@ func (gw *GitWatcher) loop(ctx context.Context, gitdir string) {
 				} else if unchangedStreak < 4 {
 					unchangedStreak++
 				}
-				// Adapt interval based on execution speed and idle streak: min 1s, max 10s.
-				newInterval := dur * 5
-				backoff := time.Duration(1<<unchangedStreak) * time.Second
-				if backoff > newInterval {
-					newInterval = backoff
-				}
-				if newInterval < 1*time.Second {
-					newInterval = 1 * time.Second
-				} else if newInterval > 10*time.Second {
-					newInterval = 10 * time.Second
-				}
-				resetInterval(newInterval)
+				resetInterval(worktreePollInterval(dur, unchangedStreak))
 			}
 
 		case <-gw.triggerCh:
@@ -1766,6 +1764,26 @@ func (gw *GitWatcher) loop(ctx context.Context, gitdir string) {
 			}
 		}
 	}
+}
+
+// Bounds of the working-tree poll. Edits made without a git command (an agent
+// writing files) are only seen by this poll, so the ceiling is how long they can
+// stay invisible once the tree has been idle.
+const (
+	worktreePollMin = 1 * time.Second
+	worktreePollMax = 3 * time.Second
+)
+
+// worktreePollInterval is the pause before the next working-tree check: five
+// times the last check's duration, never below the idle backoff (1s doubling
+// per unchanged check), clamped to [worktreePollMin, worktreePollMax]. So a slow
+// check in a large repository polls rarely and a fast one polls often.
+func worktreePollInterval(took time.Duration, unchangedStreak int) time.Duration {
+	d := took * 5
+	if backoff := time.Duration(1<<unchangedStreak) * time.Second; backoff > d {
+		d = backoff
+	}
+	return min(max(d, worktreePollMin), worktreePollMax)
 }
 
 // Refresh runs an immediate UpdateGitStatus, broadcasts to subscribers if changed,

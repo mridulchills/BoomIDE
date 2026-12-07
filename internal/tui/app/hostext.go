@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"fmt"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
@@ -100,7 +101,13 @@ func (m *Model) buildItems() []filelist.Item {
 		f.Group = ViewGroup
 		files[i] = f
 	}
-	return filelist.Titled(m.fv.Title, ViewGroup, files)
+	items := filelist.Titled(m.fv.Title, ViewGroup, files)
+	if n := len(m.snap.Changes); n > 0 {
+		// The working tree is not listed while a commit or branch is open, so say
+		// that it has changes rather than let them look absent until a commit.
+		items[0].Note = fmt.Sprintf("%d uncommitted (esc)", n)
+	}
+	return items
 }
 
 // Notify implements Workbench. It numbers the notice so the removal timer of

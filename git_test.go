@@ -406,6 +406,78 @@ func TestUpdateGitStatus(t *testing.T) {
 	}
 }
 
+// A git status that fails (a transient error under load, an unreadable index)
+// must leave the last known changes in place. Reading it as a clean tree would
+// hide every uncommitted change until the next poll.
+func TestUpdateGitStatusKeepsChangesWhenGitFails(t *testing.T) {
+	if !gitInstalled() {
+		t.Skip("git not installed")
+	}
+	if os.Geteuid() == 0 {
+		t.Skip("root reads the index whatever its mode")
+	}
+	root := gitRepo(t)
+	ix := NewIndex(root)
+	ix.Build()
+	count, files, _, _, _, staged, _, _ := ix.UpdateGitStatus()
+	if count == 0 {
+		t.Fatal("fixture has no changes")
+	}
+
+	index := filepath.Join(gitDir(root), "index")
+	if err := os.Chmod(index, 0); err != nil {
+		t.Fatal(err)
+	}
+	defer os.Chmod(index, 0o644)
+	if _, _, _, _, ok := gitStatusRun(root, "", ""); ok {
+		t.Skip("git status ran with an unreadable index")
+	}
+
+	count2, files2, changed, statuses2, dirty2, staged2, _, _ := ix.UpdateGitStatus()
+	if changed {
+		t.Error("a failed git status reported a change")
+	}
+	if count2 != count || len(files2) != len(files) || len(statuses2) != len(files) || len(staged2) != len(staged) {
+		t.Errorf("changes were dropped: count %d -> %d, files %v -> %v, statuses %v, staged %v -> %v", count, count2, files, files2, statuses2, staged, staged2)
+	}
+	if !dirty2["sub"] {
+		t.Errorf("dirty dirs lost: %v", dirty2)
+	}
+
+	// The next successful status is a no-change refresh, not a recovery from empty.
+	if err := os.Chmod(index, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, changed, _, _, _, _, _ := ix.UpdateGitStatus(); changed {
+		t.Error("status after the failure reported a change for an unchanged tree")
+	}
+}
+
+func TestWorktreePollInterval(t *testing.T) {
+	cases := []struct {
+		took   time.Duration
+		streak int
+		want   time.Duration
+	}{
+		{10 * time.Millisecond, 0, 1 * time.Second},  // fast check, fresh change: poll at the floor
+		{10 * time.Millisecond, 1, 2 * time.Second},  // idle backoff doubles
+		{10 * time.Millisecond, 2, 3 * time.Second},  // and stops at the ceiling
+		{10 * time.Millisecond, 4, 3 * time.Second},  // however long the tree has been idle
+		{400 * time.Millisecond, 0, 2 * time.Second}, // a slower check polls less often
+		{5 * time.Second, 0, 3 * time.Second},        // a very slow one is still bounded
+	}
+	for _, c := range cases {
+		if got := worktreePollInterval(c.took, c.streak); got != c.want {
+			t.Errorf("worktreePollInterval(%v, %d) = %v, want %v", c.took, c.streak, got, c.want)
+		}
+	}
+	// Edits made without a git command are seen by this poll alone: it must
+	// never wait longer than a few seconds.
+	if worktreePollMax > 3*time.Second {
+		t.Errorf("worktreePollMax = %v", worktreePollMax)
+	}
+}
+
 func TestGitWatcherStreamAndRefresh(t *testing.T) {
 	if !gitInstalled() {
 		t.Skip("git not installed")

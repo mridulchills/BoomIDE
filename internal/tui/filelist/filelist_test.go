@@ -200,6 +200,15 @@ func TestTitled(t *testing.T) {
 	}
 }
 
+func TestTitledHeadingNote(t *testing.T) {
+	items := Titled("abc123 fix", 100, []engine.Change{{Path: "a.go", Group: 100, Status: "A"}})
+	items[0].Note = "3 uncommitted (esc)"
+	rows := Render(items, Params{Width: 60, Height: 2}, theme.Mocha())
+	if got := ansi.Strip(rows[0]); !strings.HasPrefix(got, "▾ abc123 fix 1 · 3 uncommitted (esc)") {
+		t.Errorf("heading = %q", got)
+	}
+}
+
 func TestHorizontalScroll(t *testing.T) {
 	th := theme.Mocha()
 	items := []Item{{Change: engine.Change{Path: "internal/deeply/nested/dir/" + strings.Repeat("n", 30) + ".go", Status: "M"}}}

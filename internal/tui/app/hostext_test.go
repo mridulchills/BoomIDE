@@ -119,11 +119,19 @@ func TestFileViewReplacesTheList(t *testing.T) {
 	h.key("j")
 	h.must("Cannot load diff: cannot read y")
 
-	// A snapshot arriving meanwhile does not bring the changes back.
+	// A snapshot arriving meanwhile does not bring the changes back, but the
+	// heading says the working tree has some: they must not look absent.
 	f.Push(engine.Snapshot{Git: true, Changes: []engine.Change{{Path: "q.go", Group: engine.Unstaged, Status: "M"}}})
 	h.settle()
-	h.must("▾ abc123 fix the thing 2")
+	h.must("▾ abc123 fix the thing 2 · 1 uncommitted (esc)")
 	h.mustNot("q.go")
+	// Once the working tree is clean the note goes away.
+	f.Push(engine.Snapshot{Git: true})
+	h.settle()
+	h.must("▾ abc123 fix the thing 2")
+	h.mustNot("uncommitted")
+	f.Push(engine.Snapshot{Git: true, Changes: []engine.Change{{Path: "q.go", Group: engine.Unstaged, Status: "M"}}})
+	h.settle()
 
 	cmd, was := h.m.ShowChanges()
 	h.run(cmd)
