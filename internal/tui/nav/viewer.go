@@ -34,7 +34,7 @@ type chunkMsg struct {
 	err   error
 }
 
-// viewer is the file viewer: any file, full screen, with line numbers and
+// viewer is the file viewer: any file, in the diff pane, with line numbers and
 // syntax colors, loaded a chunk at a time and drawn for the viewport only.
 // Its selection is a selection.Selection, so features that act on a selection
 // work on it as they do in a diff: a global key another feature binds (such
@@ -87,8 +87,9 @@ func newViewer(hb *hub) *viewer {
 
 func (*viewer) ID() string { return viewerID }
 
-// Fullscreen implements app.Fullscreen.
-func (*viewer) Fullscreen() bool { return true }
+// InPane implements app.InPane: the viewer replaces the diff in the diff pane
+// and leaves the file list and the branch graph on screen.
+func (*viewer) InPane() bool { return true }
 
 // open points the viewer at path, 1-based line, remembering origin for esc.
 // Opening a file this way starts a new trail: the places jumped from are
@@ -623,7 +624,7 @@ func (v *viewer) footer(width int, th theme.Theme) string {
 
 var (
 	_ app.Panel             = (*viewer)(nil)
-	_ app.Fullscreen        = (*viewer)(nil)
+	_ app.InPane            = (*viewer)(nil)
 	_ app.SelectionProvider = (*viewer)(nil)
 	_ app.Hoverer           = (*viewer)(nil)
 )

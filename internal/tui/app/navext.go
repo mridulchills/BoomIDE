@@ -1,6 +1,9 @@
 package app
 
-import "px0/internal/tui/selection"
+import (
+	"px0/internal/tui/keymap"
+	"px0/internal/tui/selection"
+)
 
 // Optional extension surface for panels that act as views: the code viewer,
 // the file finder and workspace search. Each is an interface a Panel or the
@@ -11,6 +14,17 @@ import "px0/internal/tui/selection"
 // its View is called with the full window size.
 type Fullscreen interface {
 	Fullscreen() bool
+}
+
+// InPane is implemented by a Panel that draws in the diff pane only, in place
+// of the diff. The file list and the branch graph stay on screen and keep their
+// size and their mouse and focus keys: tab, the resize keys and a click on a
+// file work as without the panel. The panel gets the keyboard while the diff
+// pane has focus and the mouse inside the pane. Its View is called with the
+// size of the whole pane, title row included. Opening another file from the
+// list closes the panel.
+type InPane interface {
+	InPane() bool
 }
 
 // SelectionProvider is implemented by a Panel that has a selection of its own
@@ -82,7 +96,34 @@ func (m *Model) newLineAt(i int) int {
 }
 
 // PanelRect implements Geometry.
-func (m *Model) PanelRect() (x, y, w, h int) { return m.panelX, m.panelY, m.panelW, m.panelH }
+func (m *Model) PanelRect() (x, y, w, h int) {
+	if m.paneOpen() {
+		return m.lay.diffX, m.lay.bodyTop, m.lay.diffW, m.lay.bodyH
+	}
+	return m.panelX, m.panelY, m.panelW, m.panelH
+}
+
+// paneOpen reports whether the open panel draws in the diff pane only.
+func (m *Model) paneOpen() bool {
+	p, ok := m.panel.(InPane)
+	return ok && p.InPane()
+}
+
+// inPane reports whether a screen position is over the diff pane, title row
+// included.
+func (m *Model) inPane(x, y int) bool {
+	return x >= m.lay.diffX && x < m.lay.diffX+m.lay.diffW && y >= m.lay.bodyTop && y < m.lay.bodyTop+m.lay.bodyH
+}
+
+// frameAction reports whether a is a layout or focus action that keeps working
+// while a panel owns the diff pane.
+func frameAction(a keymap.Action) bool {
+	switch a {
+	case keymap.FocusToggle, keymap.ListNarrow, keymap.ListWiden, keymap.ListToggle, keymap.GraphToggle:
+		return true
+	}
+	return false
+}
 
 var (
 	_ Locator  = (*Model)(nil)

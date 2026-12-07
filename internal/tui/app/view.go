@@ -50,7 +50,12 @@ func (m *Model) render() string {
 	if m.lay.hasGraph() {
 		list = append(list, m.graphPane()...)
 	}
-	right := m.rightPane()
+	var right []string
+	if m.paneOpen() {
+		right = m.panelPane()
+	} else {
+		right = m.rightPane()
+	}
 	sep := theme.Paint("│", m.th.Surface1, m.th.Base, false)
 	for y := 0; y < m.lay.bodyH; y++ {
 		if m.lay.hasList() {
@@ -61,10 +66,28 @@ func (m *Model) render() string {
 	}
 	rows = append(rows, m.footer())
 
-	if m.panel != nil {
+	if m.panel != nil && !m.paneOpen() {
 		rows = m.overlay(rows)
 	}
 	return strings.Join(rows, "\n")
+}
+
+// panelPane draws the open in-pane panel where the diff pane is: lay.bodyH
+// rows, each diffW wide.
+func (m *Model) panelPane() []string {
+	th := m.th
+	w, h := m.lay.diffW, m.lay.bodyH
+	inner := m.panel.View(w, h, th)
+	blank := theme.Paint(strings.Repeat(" ", w), nil, th.Base, false)
+	rows := make([]string, h)
+	for i := range rows {
+		rows[i] = blank
+		if i < len(inner) {
+			line := ansi.Truncate(inner[i], w, "")
+			rows[i] = line + theme.Paint(strings.Repeat(" ", max(w-ansi.StringWidth(line), 0)), nil, th.Base, false)
+		}
+	}
+	return rows
 }
 
 // graphPane is the branch graph panel under the file list: a title row and

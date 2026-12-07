@@ -181,7 +181,8 @@ Each package has a small surface and tests plus a benchmark (`make verify`).
     searching; `alt+r`, `alt+c`, `alt+w` toggle regex, case and whole word.
     Zero results and an invalid regular expression each get their own message.
     `enter` opens the viewer at the match's line.
-  - *File viewer.* Full screen, line numbers, syntax colors from the engine's
+  - *File viewer.* Drawn in the diff pane only, in place of the diff: the file
+    list and the branch graph stay on screen at their size. It shows line numbers and syntax colors from the engine's
     tokenized lines. The file is fetched 1,000 lines at a time, with each
     line's raw text beside its markup, and only the chunks near the viewport
     are kept, so a huge file costs what a screenful costs. A line whose markup
@@ -195,11 +196,16 @@ Each package has a small surface and tests plus a benchmark (`make verify`).
     only loaded lines next to the cursor, so its line range always matches its
     text. `esc` clears the selection, then walks back through any definitions
     you jumped through, then returns to where you came from (the finder or
-    search with its results intact, or the diff).
+    search with its results intact, or the diff, at the line it was on).
+    While the viewer shows a file, `tab`, `<`, `>`, `ctrl+b` and `ctrl+g` keep
+    their meaning, a click or the keys on the file list work as usual (choosing
+    a file replaces the viewer with that file's diff), and the keyboard and
+    mouse inside the pane belong to the viewer. `o` opens the viewer the same
+    way, since it is the same viewer.
   - *Go to definition.* `alt+click` or `ctrl+click` on a word in the viewer or
     in either side of the diff (side by side or unified), or `gd` on the cursor
     line (the word last clicked on that line, else its first call), opens the
-    word's declaration in the viewer at that line. A plain click keeps its
+    word's declaration in the viewer, in the diff pane, at that line. A plain click keeps its
     meaning. `cmd+click` is not possible: a terminal never reports the cmd key
     with a mouse event (Ghostty encodes only shift, alt and ctrl), so it
     arrives as a plain click. ctrl+click may be taken by the multiplexer
@@ -232,7 +238,8 @@ Each package has a small surface and tests plus a benchmark (`make verify`).
       state kept between lookups is the module table (one small entry per
       `go.mod`), rebuilt when the index is.
     - *Result.* One candidate jumps. Several open a small picker (path:line
-      and the declaring line; `⏎` opens, `esc` cancels). None shows a one-line
+      and the declaring line; `⏎` opens, `esc` cancels), also drawn in the
+      diff pane rather than as a box over the screen. None shows a one-line
       notice. The places jumped from form a back stack of at most 64 entries;
       a jump from the diff starts a new trail and `esc` in the viewer returns
       to the diff where the click was.
@@ -463,7 +470,11 @@ Later features add to the UI without editing core views:
   different backend (or a fake) is a drop-in. Features that need more add their
   own small interface beside it (navigation: `engine.Navigator`).
 - **View-style panels.** A `Panel` may also implement optional interfaces from
-  `app/navext.go`: `Fullscreen` (take the whole window instead of a box) and
+  `app/navext.go`: `Fullscreen` (take the whole window instead of a box), `InPane` (draw in
+  the diff pane in place of the diff, leaving the file list and the branch
+  graph; the viewer and the definition picker use it: the panel gets the
+  keyboard while the diff pane has focus, except `tab` and the layout keys, and
+  the mouse inside the pane only; choosing a file in the list closes it) and
   `SelectionProvider` (supply the selection `Host.Selection` returns; the
   viewer also runs other features' global actions, such as `a`). The
   `Host` also implements `Locator` (file and line the reviewer is on) and

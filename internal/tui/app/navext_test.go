@@ -1,6 +1,7 @@
 package app
 
 import (
+	"strings"
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
@@ -185,4 +186,141 @@ func TestHelpIncludesLaterContexts(t *testing.T) {
 	h.must("A Titled Section")
 	h.must("do the titled thing")
 	h.mustNot("overlay")
+}
+
+// panePanel is a panel that draws in the diff pane only.
+type panePanel struct {
+	got   []tea.Msg
+	sizeW int
+	sizeH int
+}
+
+func (*panePanel) ID() string   { return "pane" }
+func (*panePanel) InPane() bool { return true }
+func (p *panePanel) Update(msg tea.Msg, h Host) tea.Cmd {
+	p.got = append(p.got, msg)
+	if k, ok := msg.(tea.KeyPressMsg); ok && k.String() == "esc" {
+		h.ClosePanel()
+	}
+	return nil
+}
+func (p *panePanel) View(w, h int, th theme.Theme) []string {
+	p.sizeW, p.sizeH = w, h
+	return []string{"IN-PANE-PANEL", "second row"}
+}
+
+func (p *panePanel) keys() (n int) {
+	for _, m := range p.got {
+		if _, ok := m.(tea.KeyPressMsg); ok {
+			n++
+		}
+	}
+	return n
+}
+
+func TestInPanePanelReplacesOnlyTheDiff(t *testing.T) {
+	p := &panePanel{}
+	h, _, _ := graphHarness(t, graphOf("aaa1", "bbb2"), Config{Panels: []Panel{p}})
+	h.start(120, 30)
+	h.must("@@ -1,40 +1,41 @@")
+	div := strings.Index(h.line(2), "│")
+	h.m.OpenPanel("pane")
+	h.must("IN-PANE-PANEL")
+	h.mustNot("@@ -1,40 +1,41 @@")
+	// The file list and the branch graph stay, at the same size.
+	h.must("▾ Staged 1")
+	h.must("Branch graph")
+	h.must("subject aaa1")
+	if got := strings.Index(h.line(2), "│"); got != div {
+		t.Errorf("divider moved from %d to %d", div, got)
+	}
+	if strings.Index(h.line(1), "IN-PANE-PANEL") != div+1 && !strings.Contains(h.line(1), "IN-PANE-PANEL") {
+		t.Errorf("panel not drawn in the diff pane: %q", h.line(1))
+	}
+	l := h.m.lay
+	if p.sizeW != l.diffW || p.sizeH != l.bodyH {
+		t.Errorf("panel size = %dx%d, want %dx%d", p.sizeW, p.sizeH, l.diffW, l.bodyH)
+	}
+	if x, y, w, hh := h.m.PanelRect(); x != l.diffX || y != l.bodyTop || w != l.diffW || hh != l.bodyH {
+		t.Errorf("rect = %d,%d %dx%d", x, y, w, hh)
+	}
+	// Every row is still the window's width.
+	for i, row := range strings.Split(h.screen(), "\n") {
+		if n := len([]rune(row)); n != 120 {
+			t.Errorf("row %d is %d cells wide", i, n)
+		}
+	}
+	// esc goes to the panel, which closes and shows the diff again.
+	h.key("esc")
+	h.must("@@ -1,40 +1,41 @@")
+	h.mustNot("IN-PANE-PANEL")
+}
+
+func TestInPanePanelKeyboardAndFocus(t *testing.T) {
+	p := &panePanel{}
+	h := newHarness(t, fixture(), Config{Panels: []Panel{p}})
+	h.start(120, 30)
+	h.m.OpenPanel("pane")
+	if h.m.focus != keymap.Diff {
+		t.Fatalf("focus = %v, the panel's pane should have it", h.m.focus)
+	}
+	h.key("j")
+	if p.keys() != 1 {
+		t.Fatalf("panel saw %d keys, want the j", p.keys())
+	}
+	// tab and the resize keys belong to the frame.
+	w := h.m.lay.listW
+	h.key(">")
+	if h.m.lay.listW != w+listStep {
+		t.Errorf("list width = %d, want %d", h.m.lay.listW, w+listStep)
+	}
+	h.key("tab")
+	if h.m.focus != keymap.Files || p.keys() != 1 {
+		t.Fatalf("after tab: focus = %v, panel keys = %d", h.m.focus, p.keys())
+	}
+	h.must("IN-PANE-PANEL")
+	// With the list focused the keys are the list's: j opens the next file
+	// and that closes the panel.
+	h.key("j")
+	h.mustNot("IN-PANE-PANEL")
+	if p.keys() != 1 {
+		t.Errorf("the panel saw a list key")
+	}
+}
+
+func TestInPanePanelMouseSplit(t *testing.T) {
+	p := &panePanel{}
+	h := newHarness(t, fixture(), Config{Panels: []Panel{p}})
+	h.start(120, 30)
+	h.m.OpenPanel("pane")
+	l := h.m.lay
+	clicks := func() (n int) {
+		for _, m := range p.got {
+			if _, ok := m.(tea.MouseClickMsg); ok {
+				n++
+			}
+		}
+		return n
+	}
+	// A click in the pane reaches the panel; one on the file list does not.
+	h.mouse(tea.MouseClickMsg{X: l.diffX + 3, Y: l.bodyTop + 3, Button: tea.MouseLeft})
+	if clicks() != 1 {
+		t.Fatalf("panel saw %d clicks in its pane", clicks())
+	}
+	h.mouse(tea.MouseReleaseMsg{X: l.diffX + 3, Y: l.bodyTop + 3, Button: tea.MouseLeft})
+	h.mouse(tea.MouseClickMsg{X: 3, Y: l.bodyTop + 1, Button: tea.MouseLeft})
+	if clicks() != 1 {
+		t.Errorf("a click on the file list reached the panel")
+	}
+	h.must("▾ Staged 1")
+	h.mustNot("IN-PANE-PANEL") // choosing a file shows its diff
+	// The divider can still be dragged while a panel is shown.
+	h.m.OpenPanel("pane")
+	h.mouse(tea.MouseClickMsg{X: l.listW, Y: l.bodyTop + 2, Button: tea.MouseLeft})
+	h.mouse(tea.MouseMotionMsg{X: l.listW + 6, Y: l.bodyTop + 2, Button: tea.MouseLeft})
+	h.mouse(tea.MouseReleaseMsg{X: l.listW + 6, Y: l.bodyTop + 2, Button: tea.MouseLeft})
+	if h.m.lay.listW != l.listW+6 {
+		t.Errorf("list width = %d after dragging the divider, want %d", h.m.lay.listW, l.listW+6)
+	}
+	h.must("IN-PANE-PANEL")
 }
