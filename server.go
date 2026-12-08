@@ -2636,7 +2636,8 @@ func (s *Server) handleDef(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if from := r.URL.Query().Get("from"); from != "" {
-		s.handleDefFrom(w, r, sym, strings.TrimSpace(r.URL.Query().Get("qual")), from)
+		line, _ := strconv.Atoi(r.URL.Query().Get("line"))
+		s.handleDefFrom(w, r, sym, strings.TrimSpace(r.URL.Query().Get("qual")), from, max(line, 0))
 		return
 	}
 	res, _, err := SearchContext(r.Context(), s.ix, SearchOpts{
@@ -2699,8 +2700,9 @@ func (s *Server) handleDef(w http.ResponseWriter, r *http.Request) {
 
 // handleDefFrom is /api/def when the caller names the file the symbol was
 // clicked in (`from`) and, for a `pkg.Sym` call, the qualifier (`qual`): the
-// answer is ranked by what that file imports and where it lives.
-func (s *Server) handleDefFrom(w http.ResponseWriter, r *http.Request, sym, qual, from string) {
+// answer is ranked by what that file imports and where it lives. line, when
+// positive, is where the symbol sits in that file.
+func (s *Server) handleDefFrom(w http.ResponseWriter, r *http.Request, sym, qual, from string, line int) {
 	start := time.Now()
 	_, rel, ok := s.safePath(from)
 	if !ok {
@@ -2711,7 +2713,7 @@ func (s *Server) handleDefFrom(w http.ResponseWriter, r *http.Request, sym, qual
 		fail(w, 400, "not an identifier")
 		return
 	}
-	ans, err := s.resolveDefFrom(r.Context(), sym, qual, rel)
+	ans, err := s.resolveDefAt(r.Context(), sym, qual, rel, line)
 	if err != nil {
 		if errors.Is(err, context.Canceled) || r.Context().Err() != nil {
 			return

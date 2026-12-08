@@ -5,6 +5,7 @@ import (
 
 	"px0/internal/tui/codeview"
 	"px0/internal/tui/diffview"
+	"px0/internal/tui/engine"
 	"px0/internal/tui/selection"
 )
 
@@ -24,6 +25,10 @@ type DefRequest struct {
 	// Qual is the name before a dot: `pkg` in `pkg.Word`; "_" when the dot
 	// follows a call or an index.
 	Qual string
+	// Line is the 1-based line of the word in the file as it is on disk, or 0
+	// when that is not known (a word in the old side of a diff). The engine
+	// uses it to find which variable a `x.Word` selector starts from.
+	Line int
 }
 
 // DefFunc handles a definition request: it looks the word up and opens the
@@ -129,7 +134,7 @@ func (m *Model) defClick(ev tea.Mouse) (tea.Cmd, bool) {
 	m.dSide = th.Side
 	m.setCursor(th.Row)
 	m.hover = nil
-	return m.cfg.GoToDef(m, DefRequest{Path: m.curKey.Path, Word: t.Word, Qual: t.Qual}), true
+	return m.cfg.GoToDef(m, DefRequest{Path: m.curKey.Path, Word: t.Word, Qual: t.Qual, Line: m.diskLine(th.Row, th.Side)}), true
 }
 
 // noteClick remembers where a plain click landed in the diff text.
@@ -184,5 +189,28 @@ func (m *Model) defKey() tea.Cmd {
 	if !found {
 		return Notify("no name on this line to look up")
 	}
-	return m.cfg.GoToDef(m, DefRequest{Path: m.curKey.Path, Word: t.Word, Qual: t.Qual})
+	return m.cfg.GoToDef(m, DefRequest{Path: m.curKey.Path, Word: t.Word, Qual: t.Qual, Line: m.diskLine(m.dCursor, m.dSide)})
+}
+
+// diskLine is the line number, in the file as it is on disk, of a diff row's
+// code on a side; 0 when the row has no such line (a deleted line, or the old
+// side of a changed one), because old line numbers do not match the file.
+func (m *Model) diskLine(row int, side selection.Side) int {
+	if m.cur == nil || m.cur.model == nil || row < 0 {
+		return 0
+	}
+	if m.effUni {
+		if row >= len(m.cur.model.Uni) {
+			return 0
+		}
+		return m.cur.model.Uni[row].NewLine
+	}
+	if row >= len(m.cur.model.Side) {
+		return 0
+	}
+	r := m.cur.model.Side[row]
+	if r.Right.Present && (side != selection.Old || r.Left.Kind == engine.Context) {
+		return r.Right.Line
+	}
+	return 0
 }
