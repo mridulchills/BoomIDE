@@ -96,11 +96,14 @@ type Navigator interface {
 // DefQuery asks where a name is defined. Path is the workspace file the name
 // was clicked in, so the engine can rank by what that file imports and where
 // it lives; Qual is the identifier written before a dot (`pkg` in `pkg.Name`),
-// when there is one.
+// when there is one. Line is the 1-based line of the name in that file as it
+// is on disk, or 0 when unknown; it lets the engine tell which variable a
+// `x.Name` selector starts from.
 type DefQuery struct {
 	Path string
 	Word string
 	Qual string
+	Line int
 }
 
 // Definition is one place a name is declared.

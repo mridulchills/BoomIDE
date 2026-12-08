@@ -157,7 +157,7 @@ func TestViewerAltClickOpensDefinitionAndEscGoesBack(t *testing.T) {
 	h.click(x, y, tea.ModAlt)
 	h.waitFor("pkg/tracing/trace.go")
 	h.waitFor("Ln 12/30")
-	if got := h.files.DefCalls(); len(got) != 1 || got[0] != (engine.DefQuery{Path: "src/main.go", Word: "Start", Qual: "tracing"}) {
+	if got := h.files.DefCalls(); len(got) != 1 || got[0] != (engine.DefQuery{Path: "src/main.go", Word: "Start", Qual: "tracing", Line: 6}) {
 		t.Fatalf("queries = %+v", got)
 	}
 	h.must("func Start(ctx Context) Span {")
@@ -524,7 +524,9 @@ func TestDiffAltClickSideBySideBothSides(t *testing.T) {
 	h.click(x, y, tea.ModCtrl)
 	h.waitFor("Ln 3/30")
 	got := h.files.DefCalls()
-	if len(got) != 2 || got[0] != (engine.DefQuery{Path: "src/main.go", Word: "Start", Qual: "tracing"}) ||
+	// The new side carries its line in the file; the deleted line has none on
+	// disk, so the old side sends 0.
+	if len(got) != 2 || got[0] != (engine.DefQuery{Path: "src/main.go", Word: "Start", Qual: "tracing", Line: 6}) ||
 		got[1] != (engine.DefQuery{Path: "src/main.go", Word: "Begin", Qual: "tracing"}) {
 		t.Fatalf("queries = %+v", got)
 	}
@@ -544,6 +546,43 @@ func TestDiffAltClickUnified(t *testing.T) {
 	x, y = h.at("tracing.Begin(ctx)", 9)
 	h.click(x, y, tea.ModAlt)
 	h.waitFor("Ln 3/30")
+}
+
+// The engine reads the file on disk, so the line sent with a lookup is the
+// line in that file: the new line of an added or context row, and none for a
+// deleted line, whose old number points at a different line of the file.
+func TestDiffClickSendsTheLineInTheFileOnDisk(t *testing.T) {
+	h := diffHarness(t)
+	// Side by side: the added line, then the old column of a context row.
+	x, y := h.at("tracing.Start(ctx)", 9)
+	h.click(x, y, tea.ModAlt)
+	h.waitFor("Ln 12/30")
+	h.press("esc")
+	h.must("@@ -5")
+	x, y = h.at("return helper(span, name)", 8) // the left column comes first on the row
+	h.click(x, y, tea.ModAlt)
+	h.waitFor("2 definitions of helper")
+	h.press("esc")
+	h.must("@@ -5")
+	// Unified: the deleted line.
+	h.press("v")
+	x, y = h.at("tracing.Begin(ctx)", 9)
+	h.click(x, y, tea.ModAlt)
+	h.settle()
+	got := h.files.DefCalls()
+	want := []engine.DefQuery{
+		{Path: "src/main.go", Word: "Start", Qual: "tracing", Line: 6},
+		{Path: "src/main.go", Word: "helper", Line: 7},
+		{Path: "src/main.go", Word: "Begin", Qual: "tracing"},
+	}
+	if len(got) != len(want) {
+		t.Fatalf("queries = %+v, want %+v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Errorf("query %d = %+v, want %+v", i, got[i], want[i])
+		}
+	}
 }
 
 func TestDiffAltClickLeavesSelectionAndIgnoresNonWords(t *testing.T) {

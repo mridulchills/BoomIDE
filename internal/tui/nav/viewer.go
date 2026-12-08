@@ -401,7 +401,7 @@ func (v *viewer) click(m tea.Mouse, h app.Host) tea.Cmd {
 
 // request is the lookup for token t in the file on screen.
 func (v *viewer) request(t codeview.Token) app.DefRequest {
-	return app.DefRequest{Path: v.path, Word: t.Word, Qual: t.Qual}
+	return app.DefRequest{Path: v.path, Word: t.Word, Qual: t.Qual, Line: v.cur + 1}
 }
 
 // tokenAt is the identifier under a mouse position, if any.

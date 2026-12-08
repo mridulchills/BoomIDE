@@ -223,20 +223,38 @@ Each package has a small surface and tests plus a benchmark (`make verify`).
       screen is redrawn only when the word under the pointer changes.
       Keywords, predeclared names, numbers, strings and comments are not
       underlined and a click on them does nothing.
-    - *Lookup.* `engine.Definer` over `/api/def?sym=&from=&qual=`, index only:
-      no language server and no extra process (the TUI engine keeps its LSP
-      manager off). The engine (`godef.go`) reads the clicked file's import
-      block with `go/parser` (imports only), maps `pkg.Sym` through the
-      imports and the `go.mod` module paths (and local `replace` directives)
-      to one directory, and scans only that directory, so the 400-file cap of
-      the browser's search no longer applies; a package outside the workspace
-      reports "outside the workspace" instead of guessing. Other names are
-      searched in the file's own directory, then its module, then the
-      workspace, and a method call (`x.Name()`) lists every candidate, methods
-      and nearest first. Declarations are found by a line scan that also
-      understands grouped `const (`, `var (` and `type (` blocks. The only
-      state kept between lookups is the module table (one small entry per
-      `go.mod`), rebuilt when the index is.
+    - *Lookup.* `engine.Definer` over `/api/def?sym=&from=&qual=&line=`, index
+      only: no language server, no type checker and no extra process (the TUI
+      engine keeps its LSP manager off). The engine (`godef.go`) reads the
+      clicked file's import block with `go/parser` (imports only), maps
+      `pkg.Sym` through the imports and the `go.mod` module paths (and local
+      `replace` directives) to one directory, and scans only that directory,
+      so the 400-file cap of the browser's search no longer applies; a
+      package outside the workspace reports "outside the workspace" instead
+      of guessing. Other names are searched in the file's own directory, then
+      its module, then the workspace.
+    - *Selectors on values.* For `x.Name` where `x` is not an import, the
+      engine (`godef_scope.go`) parses the clicked file only and finds the
+      declaration of `x` in scope at `line` (the line of the click in the file
+      on disk; the old side of a diff sends none): a parameter, receiver,
+      named result, `var`, `:=`, range variable or type-switch binding. It
+      reads the type from what is written (`T`, `pkg.T`, `&T{}`, `new(T)`,
+      `make(T, ...)`, a type assertion, an index or range over one of those),
+      and `godef_members.go` then looks for `Name` as a field, interface
+      method or method of that type in the type's package directory, following
+      embedded types, aliases and dot imports a few hops. Each package file
+      is reduced with `go/parser` to a small summary (its types' members and
+      the methods per receiver), kept in an LRU of at most 256 files and
+      checked against the file's size and modification time. A type outside
+      the workspace reports "outside the workspace". When the type cannot be
+      read (`x := f()`, `f().Name`) or the type lacks the member, every struct
+      field, interface method and method named `Name` is listed instead,
+      methods and nearest first (files that may declare such a field are
+      parsed with `go/parser`; a plain name never matches a field).
+      Declarations of plain names are found by a line scan that also
+      understands grouped `const (`, `var (` and `type (` blocks. The state
+      kept between lookups is the module table (one small entry per
+      `go.mod`), rebuilt when the index is, and the summary LRU.
     - *Result.* One candidate jumps. Several open a small picker (path:line
       and the declaring line; `⏎` opens, `esc` cancels), also drawn in the
       diff pane rather than as a box over the screen. None shows a one-line

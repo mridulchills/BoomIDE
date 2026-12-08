@@ -50,7 +50,7 @@ func (hb *hub) lookup(h app.Host, r app.DefRequest, fromViewer bool) tea.Cmd {
 	if wb, ok := h.(app.Workbench); ok {
 		wb.Notify(app.NoticeBusy, "looking up "+r.Word)
 	}
-	q := engine.DefQuery{Path: r.Path, Word: r.Word, Qual: r.Qual}
+	q := engine.DefQuery{Path: r.Path, Word: r.Word, Qual: r.Qual, Line: r.Line}
 	return func() tea.Msg {
 		defer cancel()
 		resp, err := def.Definition(ctx, q)

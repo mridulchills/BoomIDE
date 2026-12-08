@@ -53,7 +53,7 @@ type defHit struct {
 	Path string `json:"path"`
 	Match
 	tier   int
-	method bool // a method declaration (has a receiver)
+	method bool // a member reached through a selector: a method (has a receiver) or a field
 }
 
 // defAnswer is what a context-aware lookup returns.
@@ -78,13 +78,16 @@ type goModTable struct {
 	mods []goMod // sorted by Dir length, longest first, for "which module holds this file"
 }
 
-// defCache holds the one thing worth keeping between lookups: the module
-// table. It is rebuilt when the index is rebuilt or the file count changes.
+// defCache holds what is worth keeping between lookups: the module table,
+// rebuilt when the index is rebuilt or the file count changes, and a small LRU
+// of Go file summaries (see godef_members.go).
 type defCache struct {
 	mu    sync.Mutex
 	stamp time.Time
 	n     int
 	table *goModTable
+
+	sums summaryLRU
 }
 
 func (c *defCache) modules(ix *Index) *goModTable {
@@ -352,6 +355,12 @@ func resolveQual(root string, files []FileEntry, t *goModTable, imports []goImpo
 // resolveDefFrom answers a context-aware definition lookup: sym, optionally
 // written as qual.sym, clicked in the workspace file from.
 func (s *Server) resolveDefFrom(ctx context.Context, sym, qual, from string) (defAnswer, error) {
+	return s.resolveDefAt(ctx, sym, qual, from, 0)
+}
+
+// resolveDefAt is resolveDefFrom for a name clicked at line (1-based, 0 when
+// unknown) of from. The line tells which variable `x` of `x.sym` is meant.
+func (s *Server) resolveDefAt(ctx context.Context, sym, qual, from string, line int) (defAnswer, error) {
 	root := s.ix.Root()
 	files := s.ix.Files()
 	table := s.defs.modules(s.ix)
@@ -362,21 +371,49 @@ func (s *Server) resolveDefFrom(ctx context.Context, sym, qual, from string) (de
 	isGo := strings.HasSuffix(from, ".go")
 	fromTest := strings.HasSuffix(from, "_test.go")
 
-	var imports []goImport
+	var (
+		imports []goImport
+		src     []byte
+	)
 	if isGo {
 		if data, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(from))); err == nil {
+			src = data
 			imports = goImports(data)
 		}
 	}
 
 	methodCall := false
 	if qual != "" && isGo {
-		if ip, ok := resolveQual(root, files, table, imports, qual); ok {
+		ip, isImport := "", false
+		if qual != "_" {
+			ip, isImport = resolveQual(root, files, table, imports, qual)
+		}
+		// x.Name where x is a variable of the clicked file: read its type
+		// there and look for Name on that type. A variable may also share
+		// its name with an import, so one declared at the clicked line wins.
+		if qual != "_" && src != nil && (!isImport || line > 0 && localDeclGate(src, qual)) {
+			val := s.valueMember(ctx, root, files, table, fromDir, src, qual, sym, line)
+			if err := ctx.Err(); err != nil {
+				return defAnswer{}, err
+			}
+			if isImport && val.scoped {
+				isImport = false
+			}
+			if !isImport {
+				switch {
+				case len(val.hits) > 0:
+					return finish(val.hits, "type", tierImport, sym, fromTest), nil
+				case val.external != "":
+					return defAnswer{Scope: "external", Note: val.external}, nil
+				}
+			}
+		}
+		if isImport {
 			dir, inWS := table.dirFor(ip)
 			if !inWS || len(filesIn(files, dir)) == 0 {
 				return defAnswer{Scope: "external", Note: ip}, nil
 			}
-			hits, err := scanDecls(ctx, root, filesIn(files, dir), sym, defLimit)
+			hits, err := scanDecls(ctx, root, filesIn(files, dir), sym, defLimit, false)
 			if err != nil {
 				return defAnswer{}, err
 			}
@@ -414,7 +451,7 @@ func (s *Server) resolveDefFrom(ctx context.Context, sym, qual, from string) (de
 				continue
 			}
 			if dir, ok := table.dirFor(im.Path); ok {
-				hits, err := scanDecls(ctx, root, filesIn(files, dir), sym, defLimit)
+				hits, err := scanDecls(ctx, root, filesIn(files, dir), sym, defLimit, false)
 				if err != nil {
 					return defAnswer{}, err
 				}
@@ -422,7 +459,10 @@ func (s *Server) resolveDefFrom(ctx context.Context, sym, qual, from string) (de
 			}
 		}
 	}
-	hits, err := scanDecls(ctx, root, filesIn(files, fromDir), sym, defLimit)
+	// A selector on a value may name a struct field, which the declaration
+	// scan only recognises when asked.
+	members := methodCall && isGo
+	hits, err := scanDecls(ctx, root, filesIn(files, fromDir), sym, defLimit, members)
 	if err != nil {
 		return defAnswer{}, err
 	}
@@ -432,7 +472,7 @@ func (s *Server) resolveDefFrom(ctx context.Context, sym, qual, from string) (de
 	// them best first.
 	if isGo && (len(all) == 0 || methodCall) {
 		if modDir, ok := table.moduleDirOf(from); ok {
-			hits, err := scanDecls(ctx, root, filesUnder(files, modDir), sym, defScanLimit)
+			hits, err := scanDecls(ctx, root, filesUnder(files, modDir), sym, defScanLimit, members)
 			if err != nil {
 				return defAnswer{}, err
 			}
@@ -440,7 +480,7 @@ func (s *Server) resolveDefFrom(ctx context.Context, sym, qual, from string) (de
 		}
 	}
 	if len(all) == 0 || methodCall {
-		hits, err := scanDecls(ctx, root, files, sym, defScanLimit)
+		hits, err := scanDecls(ctx, root, files, sym, defScanLimit, members)
 		if err != nil {
 			return defAnswer{}, err
 		}
@@ -503,13 +543,16 @@ func finish(hits []defHit, scope string, tier int, sym string, fromTest bool) de
 }
 
 // scanDecls reads files looking for declarations of sym, in parallel, and
-// stops once limit files declared it. Only the declaring lines are kept.
-func scanDecls(ctx context.Context, root string, files []FileEntry, sym string, limit int) ([]defHit, error) {
+// stops once limit files declared it. Only the declaring lines are kept. With
+// members, Go files that may declare a struct field or interface method named
+// sym are also parsed, and those members count as declarations.
+func scanDecls(ctx context.Context, root string, files []FileEntry, sym string, limit int, members bool) ([]defHit, error) {
 	if len(files) == 0 {
 		return nil, ctx.Err()
 	}
 	needle := []byte(sym)
 	q := regexp.QuoteMeta(sym)
+	memberLine := memberLineRe(sym)
 	var (
 		mu      sync.Mutex
 		out     []defHit
@@ -551,6 +594,9 @@ func scanDecls(ctx context.Context, root string, files []FileEntry, sym string, 
 				var hits []defHit
 				if fam == "go" {
 					hits = goDeclHits(f.Path, data, sym)
+					if members && memberLine.Match(data) {
+						hits = mergeHits(hits, goMemberHits(f.Path, data, sym))
+					}
 				} else if re := famRe(fam); re != nil {
 					hits = lineDeclHits(f.Path, data, needle, re)
 				}

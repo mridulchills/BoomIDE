@@ -139,6 +139,9 @@ func (h *HTTP) Definition(ctx context.Context, q DefQuery) (DefResponse, error) 
 	if q.Qual != "" {
 		v.Set("qual", q.Qual)
 	}
+	if q.Line > 0 {
+		v.Set("line", strconv.Itoa(q.Line))
+	}
 	body, status, err := h.navGet(ctx, "/api/def", v)
 	if err != nil {
 		return DefResponse{}, err
