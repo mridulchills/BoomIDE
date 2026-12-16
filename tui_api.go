@@ -420,7 +420,87 @@ var tuiBases = struct {
 	chosen map[string]string // root + NUL + branch -> ref
 	scan   sync.Mutex        // held while ranking, so one ranking runs at a time; guards ranked
 	ranked map[string]baseRank
-}{chosen: map[string]string{}, ranked: map[string]baseRank{}}
+	prBase map[string]prBaseEntry // guarded by Mutex
+}{chosen: map[string]string{}, ranked: map[string]baseRank{}, prBase: map[string]prBaseEntry{}}
+
+// prBaseEntry is the last answer of the pull request lookup for one branch.
+// name is "" when the branch has no open pull request or the lookup failed.
+type prBaseEntry struct {
+	name string
+	at   time.Time
+}
+
+const (
+	prBaseTimeout = 4 * time.Second  // bounds one lookup
+	prBaseTTL     = 5 * time.Minute  // a found base is trusted this long
+	prBaseMissTTL = 90 * time.Second // a miss or failure is retried after this
+)
+
+// prBaseLookup returns the base branch name of the open pull request whose head
+// is branch cur, or "" when it cannot tell. It is a variable so tests can
+// replace it.
+var prBaseLookup = ghPRBase
+
+// ghPRBase asks the gh CLI. A missing gh, no auth, no network or no pull
+// request all give "".
+func ghPRBase(ctx context.Context, root, cur string) string {
+	gh, err := exec.LookPath("gh")
+	if err != nil {
+		return ""
+	}
+	ctx, cancel := context.WithTimeout(ctx, prBaseTimeout)
+	defer cancel()
+	c := exec.CommandContext(ctx, gh, "pr", "view", cur, "--json", "baseRefName", "--jq", ".baseRefName")
+	c.Dir = root
+	c.Env = append(os.Environ(), "GH_PROMPT_DISABLED=1", "GH_NO_UPDATE_NOTIFIER=1", "NO_COLOR=1")
+	out, err := c.Output()
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(out))
+}
+
+// cachedPRBase is the base branch name of cur's pull request, looked up at most
+// once per prBaseTTL (prBaseMissTTL after a miss) for each repository and branch.
+func cachedPRBase(ctx context.Context, root, cur string) string {
+	if cur == "" || cur == "HEAD" {
+		return ""
+	}
+	k := root + "\x00" + cur
+	tuiBases.Lock()
+	e, ok := tuiBases.prBase[k]
+	tuiBases.Unlock()
+	if ok {
+		ttl := prBaseMissTTL
+		if e.name != "" {
+			ttl = prBaseTTL
+		}
+		if time.Since(e.at) < ttl {
+			return e.name
+		}
+	}
+	name := prBaseLookup(ctx, root, cur)
+	if ctx.Err() != nil {
+		return ""
+	}
+	tuiBases.Lock()
+	tuiBases.prBase[k] = prBaseEntry{name, time.Now()}
+	tuiBases.Unlock()
+	return name
+}
+
+// looksLikeSHA reports whether s can be an abbreviated or full commit id.
+func looksLikeSHA(s string) bool {
+	if len(s) < 7 || len(s) > 64 {
+		return false
+	}
+	for _, r := range s {
+		if !(r >= '0' && r <= '9' || r >= 'a' && r <= 'f') {
+			return false
+		}
+	}
+	return true
+}
 
 // baseRank is the last ranking of one branch's bases. It holds while the
 // candidates stay where they were and HEAD only moves forward, since new
@@ -433,6 +513,7 @@ type baseRank struct {
 
 // baseCandidates is what the base of the current branch is chosen from.
 type baseCandidates struct {
+	prBase     map[string]bool // the base of its open pull request, with remote twins; ranked first
 	created    map[string]bool // the branch it was created from, with its remote twins when it is local
 	own        map[string]bool // the commits made on it, from its reflog
 	remoteHead string          // origin/HEAD's target, "" when unset
@@ -448,13 +529,15 @@ func baseGit(ctx context.Context, root string, args ...string) (string, error) {
 	return strings.TrimSpace(string(out)), err
 }
 
-// gitBaseCandidates lists the branches branch cur can be based on: the one
-// it was created from (and that branch's remote twins), origin/HEAD's target,
-// and the local and remote branches named in baseNames, whichever exist. cur
-// and its remote twins are left out.
+// gitBaseCandidates lists the branches branch cur can be based on: the base of
+// its open pull request, the one it was created from (and those branches'
+// remote twins; when it was created from a bare commit, the branches at that
+// commit), origin/HEAD's target, and the local and remote branches named in
+// baseNames, whichever exist. cur and its remote twins are left out.
 func gitBaseCandidates(ctx context.Context, root, cur string) baseCandidates {
-	c := baseCandidates{own: map[string]bool{}, created: map[string]bool{}}
+	c := baseCandidates{own: map[string]bool{}, created: map[string]bool{}, prBase: map[string]bool{}}
 	created := ""
+	var atCommit []string // refs at the commit it was created from, when that is not a branch name
 	if cur != "" && cur != "HEAD" {
 		if out, err := baseGit(ctx, root, "reflog", "show", "--format=%H %gs", "refs/heads/"+cur, "--"); err == nil && out != "" {
 			lines := strings.Split(out, "\n")
@@ -472,6 +555,19 @@ func gitBaseCandidates(ctx context.Context, root, cur string) baseCandidates {
 			}
 		}
 	}
+	if looksLikeSHA(created) {
+		if sha, err := baseGit(ctx, root, "rev-parse", "--verify", "--quiet", created+"^{commit}"); err == nil && sha != "" {
+			created = ""
+			if out, err := baseGit(ctx, root, "for-each-ref", "--points-at", sha, "--format=%(refname)", "refs/heads", "refs/remotes"); err == nil {
+				for _, r := range strings.Fields(out) {
+					if !strings.HasSuffix(r, "/HEAD") {
+						atCommit = append(atCommit, r)
+					}
+				}
+			}
+		}
+	}
+	pr := cachedPRBase(ctx, root, cur)
 	if out, err := baseGit(ctx, root, "symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"); err == nil {
 		c.remoteHead = out
 	}
@@ -488,6 +584,14 @@ func gitBaseCandidates(ctx context.Context, root, cur string) baseCandidates {
 	}
 	if created != "" {
 		args = append(args, "refs/remotes/*/"+created)
+	}
+	if pr != "" {
+		args = append(args, "refs/heads/"+pr, "refs/remotes/*/"+pr)
+	}
+	atCreation := map[string]bool{}
+	for _, r := range atCommit {
+		args = append(args, r)
+		atCreation[strings.TrimPrefix(strings.TrimPrefix(r, "refs/heads/"), "refs/remotes/")] = true
 	}
 	out, err := baseGit(ctx, root, args...)
 	if err != nil {
@@ -508,8 +612,9 @@ func gitBaseCandidates(ctx context.Context, root, cur string) baseCandidates {
 			_, name, _ = strings.Cut(s, "/")
 			short, remote = s, true
 		}
-		fromCreated := created != "" && (short == created || remote && createdLocal && name == created)
-		if short == "" || seen[short] || !named[name] && short != c.remoteHead && !fromCreated {
+		fromCreated := created != "" && (short == created || remote && createdLocal && name == created) || atCreation[short]
+		fromPR := pr != "" && name == pr
+		if short == "" || seen[short] || !named[name] && short != c.remoteHead && !fromCreated && !fromPR {
 			continue
 		}
 		if cur != "HEAD" && (short == cur || strings.HasSuffix(short, "/"+cur)) {
@@ -519,6 +624,9 @@ func gitBaseCandidates(ctx context.Context, root, cur string) baseCandidates {
 		if fromCreated {
 			c.created[short] = true
 			createdLocal = createdLocal || !remote
+		}
+		if fromPR {
+			c.prBase[short] = true
 		}
 		tips.WriteString(sha + " " + short + "\n")
 		c.refs = append(c.refs, short)
@@ -549,7 +657,8 @@ func gitCheckoutSource(ctx context.Context, root, branch, sha string) string {
 }
 
 // rankBases measures every candidate against HEAD and orders them best first:
-// the branch's creation point, or of it and its remote twins the one with the
+// the base of the branch's open pull request (of it and its remote twins the
+// one with the fewest commits ahead); the branch's creation point, or of it and its remote twins the one with the
 // fewest commits ahead; then the candidates that can be a base before
 // those that contain HEAD or meet it on one of the branch's own commits (a
 // branch cut from this one, or one it was merged into); then the fewest
@@ -588,6 +697,11 @@ func rankBases(ctx context.Context, root string, c baseCandidates) []baseOption 
 	}
 	sort.SliceStable(rs, func(i, j int) bool {
 		x, y := rs[i], rs[j]
+		if xp, yp := c.prBase[x.Ref], c.prBase[y.Ref]; xp != yp {
+			return xp
+		} else if xp && x.Ahead != y.Ahead {
+			return x.Ahead < y.Ahead
+		}
 		xc, yc := c.created[x.Ref], c.created[y.Ref]
 		if xc != yc {
 			return xc
